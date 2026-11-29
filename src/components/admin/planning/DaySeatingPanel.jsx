@@ -341,7 +341,7 @@ export default function DaySeatingPanel({
         </div>
         <SegmentedControl
           ariaLabel="場次"
-          className="max-w-full flex-wrap gap-y-1.5 phone:rounded-2xl"
+          className="max-w-full flex-wrap gap-y-3 phone:rounded-2xl"
           value={allDay ? ALL_DAY : filterSection.seating.id}
           onChange={switchSeating}
           options={[{ key: ALL_DAY, label: '全天', badge: list.sections.reduce((n, x) => n + x.unassigned, 0), title: '當天全部訂位（依場次分段）' }, ...list.sections.map(s => ({
