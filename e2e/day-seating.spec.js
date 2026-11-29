@@ -51,6 +51,13 @@ test('月曆點日期 → 直接進當日排位（不自動帶客人、不給建
 
   // 當天全部訂位（散客＋團體；取消的何先生不列）
   const panel = page.getByTestId('day-seating')
+  // 進來預設「全天」：全部場次的訂位分段列出；地圖先標明用哪個場次的桌況
+  await expect(page.getByTestId('day-seating-summary')).toContainText('全天 16 組・未配桌 9')
+  await expect(page.getByTestId('map-seating-label')).toBeVisible()
+  await expect(panel.getByTestId('day-seating-section-lunch1')).toBeVisible()
+  // 點場次才只看該場次
+  await page.getByLabel('場次').getByRole('button', { name: /午餐第一批/ }).click()
+  await expect(page.getByTestId('map-seating-label')).toHaveCount(0)
   await expect(page.getByTestId('day-seating-summary')).toContainText('午餐第一批 7 組・未配桌 3')
   await expect(panel.getByText('山水旅行社')).toBeVisible()
   await expect(panel.getByText('團保 201、202、203')).toBeVisible()
@@ -95,6 +102,9 @@ test('月曆點日期 → 直接進當日排位（不自動帶客人、不給建
   await expect(banner(page)).toHaveCount(0)
   await expect(panel.locator('[data-key][aria-pressed="true"]')).toHaveCount(0)
   await page.getByLabel('場次').getByRole('button', { name: /午餐第一批/ }).click()
+  // 回到「全天」恢復全部訂位
+  await page.getByLabel('場次').getByRole('button', { name: /全天/ }).click()
+  await expect(page.getByTestId('day-seating-summary')).toContainText('全天 16 組・未配桌 8')
 
   // 直向也能用
   await page.setViewportSize({ width: 820, height: 1180 })
@@ -142,7 +152,7 @@ test('已配桌：改桌 → 取消配桌 → 復原', async ({ page }) => {
   await page.getByRole('button', { name: '確認', exact: true }).click()
   await expect(page.getByText('王小姐（4 位）已配到 111')).toBeVisible()
   expect(await storedBooking(page, '王小姐')).toMatchObject({ assignedTableId: '111', extraTableIds: [] })
-  await expect(page.getByTestId('day-seating').getByText('桌 111')).toBeVisible()
+  await expect(row(page, '王小姐')).toContainText('桌 111')
 
   await row(page, '王小姐').click()
   await page.getByRole('button', { name: '取消配桌' }).click()
