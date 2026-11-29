@@ -24,7 +24,7 @@ const STATUS_LABEL = {
 // 梯次入座／整梯離席／整梯清桌釋出：不跳確認框，按下立刻做＋8 秒「復原」（桌已預圈、無選桌步驟）；
 // 整團完成沒有復原（釋出全部桌＋結團），仍先 confirm。
 export function useGroupBatchActions(g, { onReseatBatch } = {}) {
-  const { tables, seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, undoGroupCheckout, releaseGroupBatch, undoReleaseGroupBatch, finalizeGroup, setGroupStatus } = useBooking()
+  const { tables, seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, undoGroupCheckout, releaseGroupBatch, undoReleaseGroupBatch, groupBatchSeatUndoable, finalizeGroup, setGroupStatus } = useBooking()
   const toast = useToast()
   const confirm = useConfirm()
   // 權限門（見 utils/seatingPerms.js）：梯次入座／整梯釋出／整團完成／標記已確認會寫 groupReservations（group.update），
@@ -37,7 +37,15 @@ export function useGroupBatchActions(g, { onReseatBatch } = {}) {
     return m
   }, [tables])
 
-  const onSeat = (b) => {
+  const onSeat = async (b) => {
+    // 入座若沒有復原（接走散客待清桌、本梯有桌早已坐著）→ 退回確認框
+    if (!groupBatchSeatUndoable?.(g.id, b.id)) {
+      const ok = await confirm(
+        `確認 ${g.agencyName || '團體'} ${b.label}（${b.guests} 人）入座？整梯 ${(b.tableNumbers || []).length} 桌：${(b.tableNumbers || []).join('、')}\n（此次入座無法一鍵復原）`,
+        { title: '梯次入座', confirmLabel: '確認入座' },
+      )
+      if (!ok) return
+    }
     const r = seatGroupBatch(g.id, b.id)
     if (!r.ok) {
       toast.error('入座失敗：' + r.error)

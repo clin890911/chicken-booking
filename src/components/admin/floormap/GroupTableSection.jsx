@@ -18,7 +18,7 @@ import { toastGroupReleasedWithUndo, toastNextBatchWithUndo } from '../../../uti
 //    單桌清桌走 clearGroupTable（清完本梯最後一桌自動落 releasedAt／結團），有「↩ 復原」。
 export default function GroupTableSection({ table, groupRef, groupBatch, groupHold, perms, onWalkInOverride, onReseatBatch, onGroupMove, onGroupAdd, onClose }) {
   const {
-    tables, seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, releaseGroupBatch, finalizeGroup, seatNextBatchOnTable, undoSeatNextBatchOnTable, undoReleaseGroupBatch,
+    tables, seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, releaseGroupBatch, finalizeGroup, seatNextBatchOnTable, undoSeatNextBatchOnTable, undoReleaseGroupBatch, groupBatchSeatUndoable,
     checkoutGroupTable, undoGroupCheckout, clearGroupTable, undoClearGroupTable,
   } = useBooking()
   const toast = useToast()
@@ -71,7 +71,15 @@ export default function GroupTableSection({ table, groupRef, groupBatch, groupHo
 
   // 梯次入座／整梯離席／整梯清桌釋出／清桌＋接下一梯：不跳確認框（尖峰誤確認比誤按便宜）——按下立刻做，
   // toast 帶 8 秒「復原」；復原只倒這一動實際改到的桌、桌被別組佔走就安全失敗（service 層守門）。
-  const handleSeatHold = () => {
+  // 入座若沒有復原（接走散客待清桌、本梯有桌早已坐著）→ 退回確認框：既不問也不能倒的動作不放行
+  const handleSeatHold = async () => {
+    if (!groupBatchSeatUndoable?.(g.id, batch.id)) {
+      const ok = await confirm(
+        `確認 ${g.agencyName || '團體'} ${batch.label}（${batch.guests} 人）入座？整梯 ${(batch.tableNumbers || []).length} 桌：${(batch.tableNumbers || []).join('、')}\n（此次入座無法一鍵復原）`,
+        { title: '梯次入座', confirmLabel: '確認入座' },
+      )
+      if (!ok) return
+    }
     const r = seatGroupBatch(g.id, batch.id)
     if (!r.ok) {
       toast.error('入座失敗：' + r.error)

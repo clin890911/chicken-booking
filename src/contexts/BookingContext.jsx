@@ -973,6 +973,8 @@ export function BookingProvider({ children }) {
   const clearGroupTable = (tableNumber) => { const r = seatingService.clearGroupTable(tableNumber); refresh(); syncCloudSoon(); return r }
   const undoClearGroupTable = (snapshot) => { const r = seatingService.undoClearGroupTable(snapshot); refresh(); syncCloudSoon(); return r }
   const moveGroupTable = (fromTable, toTable, expected) => { const r = seatingService.moveGroupTable(fromTable, toTable, expected); refresh(); syncCloudSoon(); return r }
+  const undoMoveGroupTable = (snapshot) => { const r = seatingService.undoMoveGroupTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
+  const groupBatchSeatUndoable = (groupId, batchId) => seatingService.canUndoSeatGroupBatch(groupId, batchId)
   const undoAddGroupBatchTable = (groupId, batchId, tableNumber) => { const r = seatingService.undoAddGroupBatchTable(groupId, batchId, tableNumber); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const undoReseatGroupBatchTable = (snapshot) => { const r = seatingService.undoReseatGroupBatchTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const addGroupBatchTable = (groupId, batchId, tableNumber) => { const r = seatingService.addGroupBatchTable(groupId, batchId, tableNumber); refresh(); syncCloudSoon(); return r }
@@ -1030,7 +1032,8 @@ export function BookingProvider({ children }) {
     ...withFriendlyErrors({ assignBookingToTable, assignBookingTablesMulti, seatBooking, seatBookingAllTables, undoSeatPreassigned, assignAndSeatBooking, undoSeatBooking, reseatBookingTables, checkoutBooking, undoCheckoutBooking, finalizeBooking, undoClearTable, cancelBooking, undoCancelBooking, walkInSeat, walkInSeatMulti, undoWalkInSeat, moveTable, replacePendingBookingTables, replaceSeatedBookingTables, undoSeatedMove,
       clearTable, releaseCheckedOutTables,
       seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, releaseGroupBatch, undoReleaseGroupBatch, seatNextBatchOnTable, undoSeatNextBatchOnTable, finalizeGroup, cancelGroup, reseatGroupBatchTable,
-      checkoutGroupTable, undoGroupCheckout, clearGroupTable, undoClearGroupTable, moveGroupTable, addGroupBatchTable, undoAddGroupBatchTable, undoReseatGroupBatchTable }),
+      checkoutGroupTable, undoGroupCheckout, clearGroupTable, undoClearGroupTable, moveGroupTable, addGroupBatchTable, undoAddGroupBatchTable, undoReseatGroupBatchTable, undoMoveGroupTable }),
+    groupBatchSeatUndoable,
     findSuitableTables, suggestTable, suggestTableCombo, findReserveCandidates, preassignableTables,
     completeWithoutSeating, undoCompleteWithoutSeating,
     preassignBookingTable, preassignBookingTables, clearBookingPreassign,

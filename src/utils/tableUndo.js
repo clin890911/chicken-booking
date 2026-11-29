@@ -83,11 +83,14 @@ export function toastFinalizeWithUndo(r, { message, name, undoCheckoutBooking, t
 // 復原只倒這一動清掉的桌、桌已被別組佔走的進 failed 並說明（見 seatingService.undoReleaseGroupBatch）。
 export function toastGroupReleasedWithUndo(r, { message, undoReleaseGroupBatch, toast }) {
   if (!r?.snapshot) { toast.success(message); return }
+  let undone = false   // 連按兩次：第二次桌已經是待清，不可被誤報成「已被下一組使用」
   toast.action(message, {
     label: undoLabel.groupRelease(),
     onClick: () => {
+      if (undone) return
       const u = undoReleaseGroupBatch(r.snapshot)
       if (!u?.ok) return toast.error('復原失敗：' + (u?.error || '未知錯誤'))
+      undone = true
       if (u.failed?.length) toast.info(`已復原 ${u.restored.join('、')} 為等待清桌；${u.failed.join('、')} 已被下一組使用，未復原`)
       else toast.success(`已復原 ${u.restored.join('、')} 為等待清桌`)
     },
@@ -97,11 +100,14 @@ export function toastGroupReleasedWithUndo(r, { message, undoReleaseGroupBatch, 
 // 「清桌＋接下一梯入座」後的 toast＋復原。r＝context.seatNextBatchOnTable 的結果（r.undo；接走的不是團體待清桌時沒有）。
 export function toastNextBatchWithUndo(r, { message, undoSeatNextBatchOnTable, toast }) {
   if (!r?.undo) { toast.success(message); return }
+  let undone = false
   toast.action(message, {
     label: undoLabel.groupNextBatch(),
     onClick: () => {
+      if (undone) return
       const u = undoSeatNextBatchOnTable(r.undo)
       if (!u?.ok) return toast.error('復原失敗：' + (u?.error || '未知錯誤'))
+      undone = true
       toast.success(`已復原 ${u.tableNumber} 為等待清桌（回到前一梯）`)
     },
   }, { duration: 8000 })

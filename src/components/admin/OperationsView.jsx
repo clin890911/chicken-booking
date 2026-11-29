@@ -247,7 +247,7 @@ export function saveQuickReserve(payload, { date, kind, table, needsCombo, creat
 export default function OperationsView({ pendingAssign, onAssignDone, pendingMove, onMoveDone, onMoveConsumed, onAddBooking }) {
   const {
     tables, bookings, waitlist, settings, groupReservations, fixtures, zones,
-    assignBookingToTable, assignBookingTablesMulti, seatWaitlist, seatWaitlistMulti, undoWaitlistSeat, walkInSeat, walkInSeatMulti, moveTable, replacePendingBookingTables, replaceSeatedBookingTables, reseatGroupBatchTable, undoReseatGroupBatchTable, moveGroupTable, addGroupBatchTable, undoAddGroupBatchTable,
+    assignBookingToTable, assignBookingTablesMulti, seatWaitlist, seatWaitlistMulti, undoWaitlistSeat, walkInSeat, walkInSeatMulti, moveTable, replacePendingBookingTables, replaceSeatedBookingTables, reseatGroupBatchTable, undoReseatGroupBatchTable, moveGroupTable, undoMoveGroupTable, addGroupBatchTable, undoAddGroupBatchTable,
     seatBooking, seatBookingAllTables, assignAndSeatBooking, undoSeatBooking,
     undoSeatedMove, undoWalkInSeat, clearTable, undoClearTable, clearGroupTable, undoClearGroupTable,
     releaseOverriddenAssignment, restoreOverriddenAssignment, undoAssignBooking,
@@ -646,7 +646,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
   // 目前模式「新佔用區間」：指派＝現在就鎖桌、候位＝現在入座、改桌＝依原本語意
   const modeWindow = (m) => {
     if (!m) return null
-    if (m.type === 'seat-waitlist' || (m.type === 'assign-multi' && ['waitlist', 'arrive'].includes(m.kind))) return assignmentWindow({ mode: 'now' }, settings)
+    if (m.type === 'seat-waitlist' || m.type === 'group-reseat' || (m.type === 'assign-multi' && ['waitlist', 'arrive'].includes(m.kind))) return assignmentWindow({ mode: 'now' }, settings)
     const b = m.booking
     const kind = m.type === 'move' ? (m.moveKind || 'hold') : (m.lockKind || 'hold')
     return assignmentWindow({ mode: kind, timeSlot: b?.timeSlot, date: b?.date || todayStr() }, settings)
@@ -654,9 +654,10 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
 
   // 某桌上他筆的預配，逐筆標記是否與新佔用區間重疊（重疊才解除）。警示與實際解除共用這一份。
   const preassignConflictsFor = (number, m = mode) => {
-    if (!m || !['assign', 'seat-waitlist', 'move', 'assign-multi'].includes(m.type)) return []
+    // group-reseat：團體整梯現在入座，與散客候位入座同一個「現在」佔用區間；候選桌（reseatCandidateTables）沒排除散客預配，要靠這裡示警
+    if (!m || !['assign', 'seat-waitlist', 'move', 'assign-multi', 'group-reseat'].includes(m.type)) return []
     const excludeBookingId = m.booking?.id // seat-waitlist 無 booking（新建 walk-in），任何預配都算他人
-    const date = (m.type === 'seat-waitlist' || m.kind === 'waitlist') ? todayStr() : (m.booking?.date || todayStr())
+    const date = (m.type === 'seat-waitlist' || m.type === 'group-reseat' || m.kind === 'waitlist') ? todayStr() : (m.booking?.date || todayStr())
     return preassignConflicts(bookings, number, { date, excludeBookingId, window: modeWindow(m) }, settings)
   }
 
@@ -877,10 +878,10 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
       if (quickPickOk(number, action)) {
         const picked = { ...mode, selected: [number], confirmedWarning: null }
         setMode(picked)
-        runConfirmMulti(picked, {
+        runPickOnce(() => runConfirmMulti(picked, {
           warnOk: true, maxSeats: squeezeSeats([tables.find(t => t.number === number)].filter(Boolean)),
           sig: picked.booking?.status === 'arrived' ? seatedMoveWarningSignature(picked.booking.id, [number], { bookings, groups: groupReservations, tables, settings }) : null,
-        })
+        }))
         return
       }
       setMode({ ...mode, selected: applyPick(mode.selected, number, action), confirmedWarning: null })
@@ -903,10 +904,20 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
         conflicts: preassignConflictsFor(number),
         groupHold: !!groupHoldTables[number]?.holds?.length,
       })
-      if (!needsConfirm || pendingConfirm === number) { executeAssign(number); return }
+      if (!needsConfirm || pendingConfirm === number) { runPickOnce(() => executeAssign(number)); return }
       setPendingConfirm(number)
       return
     }
+  }
+
+  // 一點即成的連點防呆：iPad 觸控同一個 tick 可能送兩次 click，兩次都讀到舊的 mode 閉包 → 同一動執行兩次。
+  // 執行中（含剛執行完 400ms 內）的第二次點桌直接略過；一點即成的兩處呼叫點與兩段式的第二下都走這裡。
+  const pickBusy = useRef(false)
+  const runPickOnce = (fn) => {
+    if (pickBusy.current) return
+    pickBusy.current = true
+    setTimeout(() => { pickBusy.current = false }, 400)
+    return fn()
   }
 
   // assign-multi 點桌要不要「一點即成」（見 utils/pendingPick.quickPickDecision；這裡只負責把畫面狀態餵進去）
@@ -982,7 +993,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
       const r = isMove ? moveGroupTable(from, number, { groupId: group.id, batchId: batch.id }) : addGroupBatchTable(group.id, batch.id, number)
       if (!r.ok) { setPendingConfirm(null); return toast.error((isMove ? '換桌失敗：' : '加桌失敗：') + r.error) }
       // 團體換桌／加桌：一點就執行＋復原（與入座同一種文字與位置）。
-      //   換桌：換回原桌（moveGroupTable 反向走一次，自帶守門：這桌仍是本梯用餐中、原桌仍是沒人用的空桌且無預配衝突）；
+      //   換桌：換回原桌（undoMoveGroupTable：這桌仍是本梯用餐中、原桌仍是沒人用的空桌；原桌本來就是本梯的桌，不套新目標桌的守門）；
       //   加桌：undoAddGroupBatchTable（加的那桌仍是本梯用餐中才撤）。守門不過 → 不動、toast 講原因。
       const gname = `${group.agencyName || '團體'} ${batch.label || ''}`
       toastSeatUndo(toast, isMove
@@ -991,7 +1002,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
         ariaLabel: isMove ? undoLabel.move([number]) : `復原加桌 ${number}`,
         onUndo: () => {
           const u = isMove
-            ? moveGroupTable(number, from, { groupId: group.id, batchId: batch.id })
+            ? undoMoveGroupTable({ groupId: group.id, batchId: batch.id, from, to: number })
             : undoAddGroupBatchTable(group.id, batch.id, number)
           if (!u?.ok) return toast.error('復原失敗：' + (u?.error || '未知錯誤'))
           toast.info(isMove ? `已復原：${gname} 回到 ${from}` : `已復原：${number} 回到空桌`)

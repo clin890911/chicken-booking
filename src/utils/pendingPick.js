@@ -12,7 +12,8 @@ import { squeezeSeats } from './capacity'
 // 純函式：conflicts＝preassignConflictsFor(number)（任何一筆都算警示，不論是否會被解除——店員要看到才放心）；
 // groupHold＝這張桌是否被今日團體圈住且未入座（只有散客模式會點到團保桌；團體模式的可選桌已排除）。
 
-const SINGLE_PICK_MODES = ['assign', 'seat-waitlist', 'move']
+// group-reseat：候選桌（reseatCandidateTables）沒排除散客預配，所以也要看警示；group-move／group-add 的可選桌已排除預配重疊
+const SINGLE_PICK_MODES = ['assign', 'seat-waitlist', 'move', 'group-reseat']
 
 export function pickNeedsConfirm(mode, { conflicts = [], groupHold = false } = {}) {
   if (!mode) return true

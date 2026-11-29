@@ -21,8 +21,11 @@ describe('pickNeedsConfirm', () => {
     expect(pickNeedsConfirm({ type: 'move', booking: { status: 'confirmed' } }, {})).toBe(true)
     expect(pickNeedsConfirm({ type: 'move', booking: { status: 'arrived' } }, { groupHold: true })).toBe(true)
   })
-  it('團體改派／換桌／加桌：可選桌已排除衝突 → 一點就執行', () => {
+  it('團體改派／換桌／加桌：沒有警示 → 一點就執行', () => {
     for (const type of ['group-reseat', 'group-move', 'group-add']) expect(pickNeedsConfirm({ type }, {})).toBe(false)
+  })
+  it('★ 團體改派的目標桌有時段重疊的散客預配 → 維持兩段式（候選桌沒排除預配）', () => {
+    expect(pickNeedsConfirm({ type: 'group-reseat' }, { conflicts: [{ overlaps: true }] })).toBe(true)
   })
   it('沒有模式 → 保守維持兩段式', () => {
     expect(pickNeedsConfirm(null, {})).toBe(true)

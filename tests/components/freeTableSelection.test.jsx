@@ -287,4 +287,9 @@ describe('點桌一點即成 vs 橫幅確認', () => {
     expect(harness.ctx.assignBookingTablesMulti).not.toHaveBeenCalled()
     expect(confirm().disabled).toBe(false)
   })
+  it('★ iPad 同一 tick 連送兩次 click：一點即成只執行一次', () => {
+    begin('booking', 3)
+    act(() => { const el = container.querySelector('[data-table="B"]'); el.click(); el.click() })
+    expect(harness.ctx.assignBookingToTable).toHaveBeenCalledTimes(1)
+  })
 })

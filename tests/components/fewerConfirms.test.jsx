@@ -85,11 +85,19 @@ describe('團體梯次動作（今日團體卡）', () => {
   const tbl = (status) => ({ number: '105', capacity: 6, floor: '1F', isActive: true, status, currentBookingId: null, currentRef: status === 'vacant' ? null : { type: 'group', groupId: 'G1', batchId: 'BT1' } })
 
   it('梯次入座：不問確認，立刻 seatGroupBatch', async () => {
-    Object.assign(ctx, { tables: [tbl('vacant')], seatGroupBatch: vi.fn(() => ({ ok: true, tableNumbers: ['105'] })), undoSeatGroupBatch: vi.fn() })
+    Object.assign(ctx, { tables: [tbl('vacant')], groupBatchSeatUndoable: vi.fn(() => true), seatGroupBatch: vi.fn(() => ({ ok: true, tableNumbers: ['105'] })), undoSeatGroupBatch: vi.fn() })
     mount(<GroupTodayCard group={{ ...group, status: 'confirmed' }} />)
     await click('梯次入座')
     expect(confirmFn).not.toHaveBeenCalled()
     expect(ctx.seatGroupBatch).toHaveBeenCalledWith('G1', 'BT1')
+  })
+
+  it('★ 梯次入座沒有復原（接走散客待清桌）→ 退回確認框：確認回 false 就不入座', async () => {
+    Object.assign(ctx, { tables: [tbl('vacant')], groupBatchSeatUndoable: vi.fn(() => false), seatGroupBatch: vi.fn(() => ({ ok: true, tableNumbers: ['105'] })), undoSeatGroupBatch: vi.fn() })
+    mount(<GroupTodayCard group={{ ...group, status: 'confirmed' }} />)
+    await click('梯次入座')
+    expect(confirmFn).toHaveBeenCalledTimes(1)
+    expect(ctx.seatGroupBatch).not.toHaveBeenCalled()
   })
 
   it('梯次離席：不問確認，立刻 checkoutGroupBatch', async () => {
@@ -116,6 +124,17 @@ describe('團體梯次動作（今日團體卡）', () => {
     expect(() => action.onClick()).not.toThrow()
     expect(ctx.undoReleaseGroupBatch).toHaveBeenCalledWith(snapshot)
     expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('105'))
+  })
+
+  it('整梯清桌釋出連按兩次復原：第二次不重打、不誤報', async () => {
+    const snapshot = { groupId: 'G1', batchId: 'BT1', tables: [] }
+    Object.assign(ctx, { tables: [tbl('cleaning')], releaseGroupBatch: vi.fn(() => ({ ok: true, cleared: ['105'], snapshot })), undoReleaseGroupBatch: vi.fn(() => ({ ok: true, restored: ['105'], failed: [] })) })
+    mount(<GroupTodayCard group={group} />)
+    await click('整梯清桌釋出')
+    const [, action] = toast.action.mock.calls.at(-1)
+    action.onClick(); action.onClick()
+    expect(ctx.undoReleaseGroupBatch).toHaveBeenCalledTimes(1)
+    expect(toast.error).not.toHaveBeenCalled()
   })
 
   it('整團完成仍然先問確認（沒有復原，不在這次範圍）', async () => {
@@ -178,7 +197,7 @@ describe('團體桌抽屜 GroupTableSection', () => {
 
   it('梯次入座（團保桌）：不問確認', async () => {
     const table = mk('105', 'vacant')
-    Object.assign(ctx, { tables: [table], seatGroupBatch: vi.fn(() => ({ ok: true, tableNumbers: ['105', '106'] })), undoSeatGroupBatch: vi.fn() })
+    Object.assign(ctx, { tables: [table], groupBatchSeatUndoable: vi.fn(() => true), seatGroupBatch: vi.fn(() => ({ ok: true, tableNumbers: ['105', '106'] })), undoSeatGroupBatch: vi.fn() })
     mount(<GroupTableSection table={table} groupRef={null} groupBatch={null} groupHold={{ holds: [{ group: g, batch }] }} perms={perms} onClose={() => {}} />)
     await click('入座（整梯')
     expect(confirmFn).not.toHaveBeenCalled()
