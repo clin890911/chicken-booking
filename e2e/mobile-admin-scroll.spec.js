@@ -435,7 +435,9 @@ test.describe('iPad 橫向 1180×820 回歸（尖峰主力，版面與互動不�
     const m = await metrics(page)
     // 方向 B（2026-11）：圖例改收合浮層、不佔高 → 地圖 521×472→548×497、最小桌 49.3→51.9（2F 仍 42，受寬度限制）
     // inner：左欄第一個可捲區。C 包驗收 F2 起姓氏＋人數鍵獨立成不捲的 data-rail-keys，可捲區只剩電話＋備註（原 479，整個上半部）
-    expect(m).toEqual({ rail: 704, inner: 277, drawnW: 548, drawnH: 497, short: 51.9, overflow: 0, docOverflow: 0, contentOverflowY: 'hidden', tab: '帶位' })
+    // drawnH 會因 Math.round 邊界在 496／497 間跳 1px（驗收實測 3 次中 1 次），只放寬這一項
+    expect(Math.abs(m.drawnH - 497)).toBeLessThanOrEqual(1)
+    expect({ ...m, drawnH: 497 }).toEqual({ rail: 704, inner: 277, drawnW: 548, drawnH: 497, short: 51.9, overflow: 0, docOverflow: 0, contentOverflowY: 'hidden', tab: '帶位' })
     await page.locator('[role=tablist][aria-label=樓層] button', { hasText: '2F' }).click()
     expect((await metrics(page)).short).toBe(42)
     expect(await hittable(page, SEAT)).toBe(true)
