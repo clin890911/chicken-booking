@@ -1039,7 +1039,9 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
         },
       })
       if (r.seated) {
-        reseatUndo(seatedText({ name: `${group.agencyName || '團體'} ${batch.label || ''}`, guests: batch.guests, tables: r.tableNumbers || [number] }))
+        // 入座無復原快照（例如接走散客待清桌，確認框已告知「無法一鍵復原」）→ 只報成功、不掛必定失敗的復原鈕
+        const notify = r.undo?.seatUndo ? reseatUndo : (msg) => toast.success(msg)
+        notify(seatedText({ name: `${group.agencyName || '團體'} ${batch.label || ''}`, guests: batch.guests, tables: r.tableNumbers || [number] }))
         flashAssigned(number)
         cancelMode()
         setSelectedTable(number)
