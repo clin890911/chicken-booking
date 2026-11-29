@@ -319,6 +319,23 @@ test('今天：開桌前 30 分內配桌＝現場指派（鎖桌、非空桌不�
 test.describe('手機直向', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
 
+  test('控制列不溢出：場次鈕換行、每顆都看得到，頁面不可水平捲', async ({ page }) => {
+    await loginWithDemo(page)
+    await page.locator('nav.lg-bottomnav button', { hasText: '規劃' }).tap()
+    await page.getByRole('button', { name: new RegExp(`^11月3日`) }).tap()
+    await expect(page.getByTestId('day-seating')).toBeVisible()
+    for (const name of [/全天/, /午餐第一批/, /午餐第二批/, /晚餐第一批/]) {
+      await expect(page.getByLabel('場次').getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+    }
+    const over = await page.evaluate(() => {
+      const c = document.querySelector('[data-testid=admin-content]')
+      const d = document.documentElement
+      return { content: c.scrollWidth - c.clientWidth, doc: d.scrollWidth - d.clientWidth }
+    })
+    expect(over.content).toBeLessThanOrEqual(0)
+    expect(over.doc).toBeLessThanOrEqual(0)
+  })
+
   test('點客人捲到橫幅與地圖；取消回清單原位；引導不寫方位', async ({ page }) => {
     await loginWithDemo(page)
     await page.locator('nav.lg-bottomnav button', { hasText: '規劃' }).tap()

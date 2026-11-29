@@ -341,6 +341,7 @@ export default function DaySeatingPanel({
         </div>
         <SegmentedControl
           ariaLabel="場次"
+          className="max-w-full flex-wrap gap-y-1.5 phone:rounded-2xl"
           value={allDay ? ALL_DAY : filterSection.seating.id}
           onChange={switchSeating}
           options={[{ key: ALL_DAY, label: '全天', badge: list.sections.reduce((n, x) => n + x.unassigned, 0), title: '當天全部訂位（依場次分段）' }, ...list.sections.map(s => ({
@@ -376,7 +377,7 @@ export default function DaySeatingPanel({
           <span>唯讀：你的帳號只能查看當日訂位與桌況，不能配桌。</span>
         </div>
       )}
-      {onlineClosed && !allDay && (
+      {onlineClosed && (
         <div className="flex items-start gap-2 rounded-xl bg-amber-50 border border-amber-200 px-3 py-2 text-[13px] font-semibold text-amber-900">
           <Ban size={16} className="shrink-0 mt-px" aria-hidden="true" />
           <span>{seating.name} 線上訂位已關閉（後台仍可配桌）</span>
