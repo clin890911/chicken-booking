@@ -20,6 +20,9 @@ import { seatedMinutes, seatedElapsedLabel, stageOf } from '../../../utils/dinin
 import { STATUS_COLOR, GROUP_HOLD_COLOR, PREASSIGN_COLOR, DINING_STAGE_FILL, SELECTION_STYLE, FOCUS_RING, COMBO_STYLE } from './statusColors'
 import { Check, TriangleAlert } from 'lucide-react'
 
+// 超時桌的邊框色（現場圖與圖例「超時」同一個色，圖例從這裡取）
+export const OVERTIME_STROKE = '#7f1d1d'
+
 // 配色層級「可坐醒目 vs 佔用降噪」（2026-07 依店家反饋反轉 PR#52）：
 //   可入座＝實心綠跳出（領檯第一眼要找的就是空桌）；用餐中/預訂/團保＝低彩度降噪；
 //   需處理狀態（待清＝琥珀、超時＝紅，見 DINING_STAGE_FILL）仍保留醒目色。
@@ -250,6 +253,7 @@ function TableShape({
   // === 計算用餐時長階段（僅 dining）===
   const minutes = (status === 'dining' && table.seatedAt) ? seatedMinutes(table.seatedAt, now || Date.now()) : 0
   const stage = status === 'dining' ? stageOf(minutes, settings) : null
+  const isOvertimeStage = stage === 'overtime' || stage === 'buffer-overtime'
 
   // 填色：vacant 被團 hold → 實心紫色；vacant 被預配 → 訂位藍（虛線框）；
   // dining 用 stage 對應顏色；其餘用基本 status color。
@@ -263,9 +267,10 @@ function TableShape({
   let fill = palette.fill
   let textColor = palette.text   // 淡底用深字、實心用白字
   if (status === 'dining' && stage) {
-    fill = DINING_STAGE_FILL[stage]
-    // normal/late 暖灰褐底→深字；overtime/buffer 紅底→白字
-    textColor = (stage === 'overtime' || stage === 'buffer-overtime') ? '#ffffff' : palette.text
+    // 現場降噪（方向 B）：超時不再整塊紅底白字，底色與用餐中相同（暖灰褐），例外只靠紅框＋紅字表達。
+    // DINING_STAGE_FILL 的 overtime 紅仍留給別的視圖，這裡不吃。
+    fill = isOvertimeStage ? DINING_STAGE_FILL.normal : DINING_STAGE_FILL[stage]
+    textColor = palette.text
   }
 
   // 邊框：選中 / 高亮優先；超時也用紅邊。base 寬度依狀態各自帶（見 statusColors.js），
@@ -284,8 +289,7 @@ function TableShape({
   else if (isAssignSuggestion) { const S = SELECTION_STYLE.suggest; stroke = S.stroke; strokeWidth = S.strokeWidth; strokeDash = S.strokeDash }
   else if (isJustAssigned) { const S = SELECTION_STYLE.justAssigned; stroke = S.stroke; strokeWidth = S.strokeWidth; strokeDash = S.strokeDash }
   else if (isHighlight) { const S = SELECTION_STYLE.highlight; stroke = S.stroke; strokeWidth = S.strokeWidth; strokeDash = S.strokeDash }
-  else if (stage === 'buffer-overtime') { stroke = '#7f1d1d'; strokeWidth = 3; className = 'animate-pulse' }
-  else if (stage === 'overtime') { stroke = '#7f1d1d'; strokeWidth = 3 }
+  else if (isOvertimeStage) { stroke = OVERTIME_STROKE; strokeWidth = 3 }
   else if (stage === 'late') { stroke = '#9a3412'; strokeWidth = 2 }
 
   const opacity = isDimmed ? 0.35 : 1
@@ -382,15 +386,15 @@ function TableShape({
             {/* 時間/時長 */}
             {status === 'dining' && table.seatedAt && (
               <text x={cx} y={y + h - 8}
-                    fontSize={stage === 'overtime' || stage === 'buffer-overtime' ? 11 : 10}
-                    fill={textColor} fontWeight={700} textAnchor="middle" pointerEvents="none">
-                {(stage === 'overtime' || stage === 'buffer-overtime') ? '! ' : ''}{seatedElapsedLabel(table.seatedAt, now || Date.now())}
+                    fontSize={10}
+                    fill={isOvertimeStage ? '#b91c1c' : textColor} fontWeight={isOvertimeStage ? 900 : 700} textAnchor="middle" pointerEvents="none">
+                {isOvertimeStage ? '超時 ' : ''}{seatedElapsedLabel(table.seatedAt, now || Date.now())}
               </text>
             )}
             {(status === 'cleaning' || status === 'blocked') && (
               <text x={cx} y={y + h - 8}
                     fontSize={9} fontWeight={700} fill={textColor} textAnchor="middle" pointerEvents="none">
-                {stateLabel}
+                {status === 'cleaning' ? '待清' : stateLabel}
               </text>
             )}
             {status === 'vacant' && (() => {

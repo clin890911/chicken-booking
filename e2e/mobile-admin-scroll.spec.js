@@ -299,12 +299,14 @@ for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { 
     })
 
     test('圖例預設收合、可展開；鍵盤提示藏起來', async ({ page }) => {
-      await expect(page.getByText('待清桌', { exact: true })).toBeHidden()
+      const legend = page.getByTestId('ops-map-legend')
+      await expect(legend).toBeHidden()
       await expect(page.getByText(/Tab 選桌/)).toBeHidden()
       const toggle = page.getByRole('button', { name: '圖例' })
       await toggle.scrollIntoViewIfNeeded()
       await toggle.tap()
-      await expect(page.getByText('待清桌', { exact: true })).toBeVisible()
+      await expect(legend).toBeVisible()
+      await expect(legend.getByText('待清', { exact: true })).toBeVisible()
     })
 
     test('電話數字鍵盤不超出視窗', async ({ page }) => {
@@ -431,8 +433,9 @@ test.describe('iPad 橫向 1180×820 回歸（尖峰主力，版面與互動不�
 
   test('整頁不捲、左欄與桌況圖尺寸與基準相同、預設籤帶位', async ({ page }) => {
     const m = await metrics(page)
+    // 方向 B（2026-11）：圖例改收合浮層、不佔高 → 地圖 521×472→548×497、最小桌 49.3→51.9（2F 仍 42，受寬度限制）
     // inner：左欄第一個可捲區。C 包驗收 F2 起姓氏＋人數鍵獨立成不捲的 data-rail-keys，可捲區只剩電話＋備註（原 479，整個上半部）
-    expect(m).toEqual({ rail: 704, inner: 277, drawnW: 521, drawnH: 472, short: 49.3, overflow: 0, docOverflow: 0, contentOverflowY: 'hidden', tab: '帶位' })
+    expect(m).toEqual({ rail: 704, inner: 277, drawnW: 548, drawnH: 497, short: 51.9, overflow: 0, docOverflow: 0, contentOverflowY: 'hidden', tab: '帶位' })
     await page.locator('[role=tablist][aria-label=樓層] button', { hasText: '2F' }).click()
     expect((await metrics(page)).short).toBe(42)
     expect(await hittable(page, SEAT)).toBe(true)
@@ -441,8 +444,9 @@ test.describe('iPad 橫向 1180×820 回歸（尖峰主力，版面與互動不�
   test('手機專屬的東西都不出現；放大視圖沒有樓層切換；復原欄與圖例照舊', async ({ page }) => {
     await expect(page.locator(JUMP)).toBeHidden()
     await expect(page.locator(JUMP_BACK)).toBeHidden()
-    await expect(page.getByRole('button', { name: '圖例' })).toBeHidden()
-    await expect(page.getByText('待清桌', { exact: true })).toBeVisible()
+    // 方向 B（2026-11）：iPad 圖例預設收合——「圖例」鈕在樓層列右端、按了才出浮層（不推擠版面）
+    await expect(page.getByRole('button', { name: '圖例' })).toBeVisible()
+    await expect(page.getByTestId('ops-map-legend')).toBeHidden()
     // 2026-11-27 第三輪：地圖工具列右端的工程師文案「Tab 選桌…」換成入座復原欄（固定保留、空時淡色「最近動作」）
     await expect(page.getByText(/Tab 選桌/)).toHaveCount(0)
     await expect(page.getByTestId('seat-undo-bar')).toBeVisible()

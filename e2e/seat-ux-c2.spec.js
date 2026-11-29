@@ -209,8 +209,8 @@ test('5 iPad 直／橫：桌子視覺尺寸不變（全貌優先），透明命�
   }
   delete out.started
   console.log('[C2-5 桌子尺寸 px]', JSON.stringify(out))
-  // 視覺尺寸＝改前基準（mobile-admin-scroll 的 iPad 橫向基準 49.3／42；直向 31.6／23.5）——不放大、不縮小
-  expect(out['橫1F'].visual).toBe(49.3)
+  // 視覺尺寸＝基準（mobile-admin-scroll 的 iPad 橫向基準 51.9／42；直向 31.6／23.5）；橫 1F 由 49.3 變 51.9＝方向 B 圖例收合後地圖多出一列高度（2026-11）
+  expect(out['橫1F'].visual).toBe(51.9)
   expect(out['橫2F'].visual).toBe(42)
   expect(out['直1F'].visual).toBeCloseTo(31.6, 0)
   expect(out['直2F'].visual).toBeCloseTo(23.5, 0)
