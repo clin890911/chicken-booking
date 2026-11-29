@@ -35,6 +35,7 @@ import { buildOpsTablePresentation } from '../../utils/opsTablePresentation'
 import { buildTableTurns } from '../../utils/tableTurns'
 import { seatedMoveWarningSignature } from '../../utils/seatedMoveWarnings'
 import { todayStr, nowSlot } from '../../utils/timeSlots'
+import { OVERTIME_STROKE } from './floormap/TableShape'
 import { STATUS_COLOR, GROUP_HOLD_COLOR, PREASSIGN_COLOR, DINING_STAGE_FILL, SELECTION_STYLE } from './floormap/statusColors'
 import { seatedText, seatedTablesOf, movedText, joinTables, toastSeatUndo, toastSeatDone, SEAT_UNDO_MS, SEAT_TOAST_PLACEMENT } from '../../utils/seatFeedback'
 import SegmentedControl from '../ui/SegmentedControl'
@@ -55,10 +56,10 @@ import { isPhoneLayout, scrollContentTo, usePhoneLayout } from '../../utils/phon
 // nudge＝本層分頁數字是 0、另一層 >0 → 紅點＋輕微脈動提示切換（motion-safe 才動）；口徑同分頁上的數字。
 // suggest＝建議桌在這一層、但店員正看著另一層（C 包，walkthrough #18）：進選桌模式不再自動跳樓層，
 // 改在這一層的分頁上標「建議桌在 2F」，讓店員自己切（不脈動、不改分頁尺寸）。
-function FloorTabs({ floor, onChange, counts, className = '' }) {
+function FloorTabs({ floor, onChange, counts, className = '', bare = false }) {
   // 一顆膠囊切兩半（Barry 2026-10-17）：外框一圈、中間無縫；選中那半實心深色「滑塊」，另一半透明。
   return (
-    <div role="tablist" aria-label="樓層" className={`mb-2 flex-shrink-0 grid grid-cols-2 p-1 rounded-xl border-2 border-chicken-brown/20 bg-chicken-brown/[0.04] ${className}`}>
+    <div role="tablist" aria-label="樓層" className={`${bare ? 'flex-1 min-w-0 phone:mb-2' : 'mb-2'} flex-shrink-0 grid grid-cols-2 p-1 rounded-xl border-2 border-chicken-brown/20 bg-chicken-brown/[0.04] ${className}`}>
       {counts.map(c => {
         const active = c.key === floor
         return (
@@ -271,7 +272,17 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
   const opsRootRef = useRef(null)
   const leftColRef = useRef(null)
   const mapCardRef = useRef(null)
-  const [legendOpen, setLegendOpen] = useState(false) // 手機條件：圖例預設收合
+  const [legendOpen, setLegendOpen] = useState(false) // 圖例預設收合（手機＝行內展開；iPad／桌機＝浮層）
+  const legendWrapRef = useRef(null)
+  // 圖例浮層：Esc 關；點圖例以外的地方關（手機是行內展開，不做點外面關閉）
+  useEffect(() => {
+    if (!legendOpen) return undefined
+    const onKey = (e) => { if (e.key === 'Escape') setLegendOpen(false) }
+    const onDown = (e) => { if (!isPhone && legendWrapRef.current && !legendWrapRef.current.contains(e.target)) setLegendOpen(false) }
+    document.addEventListener('keydown', onKey)
+    document.addEventListener('pointerdown', onDown)
+    return () => { document.removeEventListener('keydown', onKey); document.removeEventListener('pointerdown', onDown) }
+  }, [legendOpen, isPhone])
   const [mode, setMode] = useState(null)
   const modeSource = useRef(null)
   const waitlistSeatBusy = useRef(false)
@@ -1616,7 +1627,32 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
         {/* 右欄：桌況（地圖 SVG／摘要／排程）。高度填滿剩餘空間，SVG 自動縮放 */}
         {/* 手機橫向（short）地圖視圖：樓層鈕放左、地圖放右，整張卡片塞得進一個畫面（上下疊會比視窗高） */}
         <div ref={mapCardRef} data-testid="ops-map-card" className={`bg-white rounded-xl border border-chicken-brown/10 p-2 sm:p-3 h-full min-h-[260px] phone:h-auto phone:min-h-0 overflow-hidden flex flex-col ${!showSchedule && !showSummary ? 'short:grid short:grid-cols-[140px_minmax(0,1fr)] short:gap-x-2 short:items-start' : ''}`}>
-          <FloorTabs floor={floor} onChange={setFloor} counts={floorCounts} className="short:grid-cols-1 short:gap-1" />
+          {/* 樓層列：左＝樓層分段鈕，右端＝「圖例」鈕（iPad／桌機；手機另有工具列那顆）。圖例預設收合、打開時是浮層
+              （absolute 蓋在地圖上，不推擠版面）。手機（phone）用 contents 讓兩個子元素照舊直接當卡片 grid 子項。 */}
+          <div ref={legendWrapRef} className="relative flex-shrink-0 flex items-stretch gap-2 mb-2 phone:contents">
+            <FloorTabs bare floor={floor} onChange={setFloor} counts={floorCounts} className="short:grid-cols-1 short:gap-1" />
+            {!showSchedule && !showSummary && (
+              <button type="button" data-testid="legend-toggle" aria-expanded={legendOpen} aria-controls="ops-map-legend"
+                onClick={() => setLegendOpen(v => !v)}
+                className={`phone:hidden tap flex-none inline-flex items-center justify-center min-h-[44px] min-w-[44px] px-3 rounded-xl border-2 text-sm font-bold transition-colors
+                  ${legendOpen ? 'bg-chicken-brown text-white border-chicken-brown' : 'bg-white text-chicken-brown border-chicken-brown/20'}`}>圖例</button>
+            )}
+            {!showSchedule && !showSummary && (
+              <div id="ops-map-legend" data-testid="ops-map-legend" role="group" aria-label="圖例"
+                className={`${legendOpen ? 'flex' : 'hidden'} flex-wrap items-center gap-x-3 gap-y-1.5 text-[11px] font-bold text-chicken-brown/70
+                  absolute left-0 right-0 top-full z-30 mt-1 rounded-xl border border-chicken-brown/15 bg-white px-3 py-2 shadow-lg
+                  phone:static phone:z-auto phone:mt-0 phone:mb-2 phone:rounded-none phone:border-0 phone:bg-transparent phone:p-0 phone:px-1 phone:shadow-none short:col-start-1`}>
+                <LegendSwatch fill={STATUS_COLOR.vacant.fill} stroke={STATUS_COLOR.vacant.stroke} label="可入座" />
+                <LegendSwatch fill={STATUS_COLOR.reserved.fill} stroke={STATUS_COLOR.reserved.stroke} label="已預訂" />
+                <LegendSwatch fill={PREASSIGN_COLOR.fill} stroke={PREASSIGN_COLOR.stroke} dashed label="預配（仍可坐）" />
+                <LegendSwatch fill={DINING_STAGE_FILL.normal} stroke={STATUS_COLOR.dining.stroke} label="用餐中" />
+                <LegendSwatch fill={DINING_STAGE_FILL.normal} stroke={OVERTIME_STROKE} label="超時" />
+                <LegendSwatch fill={STATUS_COLOR.cleaning.fill} stroke={STATUS_COLOR.cleaning.stroke} label="待清" />
+                <LegendSwatch fill={GROUP_HOLD_COLOR.fill} stroke={GROUP_HOLD_COLOR.stroke} label="團保" />
+                <SelectedLegendSwatch />
+              </div>
+            )}
+          </div>
           {showSchedule ? (
             // 排程視圖＝縱向堆疊卡片，會長 → 內部捲動避免裁切
             <>
@@ -1649,16 +1685,6 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
             </>
           ) : (
             <>
-              <div className={`mb-2 flex-shrink-0 flex flex-wrap items-center gap-2 px-1 text-[11px] font-bold text-chicken-brown/55 ${legendOpen ? 'short:col-start-1' : 'phone:hidden'}`}>
-                <LegendSwatch fill={STATUS_COLOR.vacant.fill} stroke={STATUS_COLOR.vacant.stroke} label="可入座" />
-                <LegendSwatch fill={STATUS_COLOR.reserved.fill} stroke={STATUS_COLOR.reserved.stroke} label="已預訂" />
-                <LegendSwatch fill={PREASSIGN_COLOR.fill} stroke={PREASSIGN_COLOR.stroke} dashed label="預配（桌仍可坐）" />
-                <LegendSwatch fill={DINING_STAGE_FILL.normal} stroke={STATUS_COLOR.dining.stroke} label="用餐中" />
-                <LegendSwatch fill={STATUS_COLOR.cleaning.fill} stroke={STATUS_COLOR.cleaning.stroke} label="待清桌" />
-                <LegendSwatch fill={DINING_STAGE_FILL.overtime} stroke={DINING_STAGE_FILL.overtime} label="超時" />
-                <LegendSwatch fill={GROUP_HOLD_COLOR.fill} stroke={GROUP_HOLD_COLOR.stroke} label="團體保留" />
-                <SelectedLegendSwatch />
-              </div>
               <div className="flex-1 min-h-0 phone:flex-none short:col-start-2 short:row-start-1 short:row-span-3">
               <FloorMap
                 phoneFit
