@@ -52,14 +52,12 @@ test('?demo=ops：散客＋甲乙兩團同一條時間清單 → 點開乙團梯
   const header = page.locator('[data-group-batch="GOPSDEMO-B:BTOPSDEMO-B1"] > button[aria-expanded]')
   expect((await header.boundingBox()).height).toBeGreaterThanOrEqual(44)
 
-  // 點開乙團 → 梯次入座（確認框）→ 列移到已入座、仍展開、改給「梯次離席」
+  // 點開乙團 → 梯次入座（不問確認、一下入座，2026-11 尖峰精簡）→ 列移到已入座、仍展開、改給「梯次離席」
   const row = await openGroupRow(page, '山城旅遊')
   await expect(row).toContainText('導遊 陳導')
   const seatBtn = row.getByRole('button', { name: '梯次入座' })
   expect((await seatBtn.boundingBox()).height).toBeGreaterThanOrEqual(44)
   await seatBtn.click()
-  await expect(page.getByText(/整梯 2 桌：101、102/)).toBeVisible()
-  await page.getByRole('button', { name: '確認入座', exact: true }).click()
   await expect(page.getByText(/山城旅遊 第一梯 \d+ 位 → \S+ 已入座/)).toBeVisible()
   await expect(seated.locator('[data-group-batch="GOPSDEMO-B:BTOPSDEMO-B1"]')).toContainText('用餐中 2 桌')
   await expect(soon.locator('[data-group-batch="GOPSDEMO-B:BTOPSDEMO-B1"]')).toHaveCount(0)
@@ -85,7 +83,6 @@ test('整團完成後移到「已完成」區，展開仍可開回傳單', async
 
   const row = await openGroupRow(page, '山城旅遊')
   await row.getByRole('button', { name: '梯次入座' }).click()
-  await page.getByRole('button', { name: '確認入座', exact: true }).click()
   await expect(page.getByText(/山城旅遊 第一梯 \d+ 位 → \S+ 已入座/)).toBeVisible()
   await page.locator('[data-group-batch="GOPSDEMO-B:BTOPSDEMO-B1"]').getByRole('button', { name: '整團完成' }).click()
   await page.getByRole('button', { name: '完成釋桌', exact: true }).click()

@@ -53,22 +53,18 @@ test('管理端：今日團體 梯次入座 → 整梯離席 → 清桌＋接下
   await expect(row).toContainText('第一梯')
   await expect(row).toContainText('1/2 梯')
 
-  // 第一梯入座（confirm 對話框列出整梯桌號）
+  // 第一梯入座（不問確認、一下入座，toast 帶復原）
   await row.getByRole('button', { name: /梯次入座/ }).click()
-  await expect(page.getByText(/整梯 2 桌：101、102/)).toBeVisible()
-  await page.getByRole('button', { name: '確認入座', exact: true }).click()
   await expect(page.getByText(/第一梯 \d+ 位 → \S+ 已入座/)).toBeVisible()
 
   // 點地圖上的團體桌 101 → 抽屜顯示團體資訊與「整梯離席（N 桌）」（2026-11 原「此梯離席（整梯）」改名，單桌另有「這桌離席」）
   await page.locator('svg g:has(:text-is("101"))').first().click()
   await expect(page.getByText('快樂旅行社', { exact: true }).first()).toBeVisible() // 抽屜在左欄清單（隱藏中）之前
   await page.getByRole('button', { name: '整梯離席（2 桌）', exact: true }).click()
-  await page.getByRole('button', { name: '確認離席', exact: true }).click()
   await expect(page.getByText(/已離席，桌位待清/)).toBeVisible()
 
   // 清桌中的團體桌 → 「清桌完成＋第二梯 入座」（第二梯也圈了 101）
   await page.getByRole('button', { name: /清桌完成＋第二梯 入座/ }).click()
-  await page.getByRole('button', { name: '清桌＋入座', exact: true }).click()
   await expect(page.getByText(/第二梯 入座/).first()).toBeVisible()
 
   // 抽屜轉為第二梯用餐中
@@ -110,13 +106,10 @@ test('管理端：單梯團 入座 → 離席 → 整梯清桌釋出 → 自動�
 
   // 整輪：入座 → 離席（列上）→ 整梯清桌釋出（列入座後移到「已入座」區段、維持展開）
   await page.getByRole('button', { name: /梯次入座/ }).click()
-  await page.getByRole('button', { name: '確認入座', exact: true }).click()
   await expect(page.getByText(/第一梯 \d+ 位 → \S+ 已入座/)).toBeVisible()
   await page.getByRole('button', { name: '梯次離席' }).click()
-  await page.getByRole('button', { name: '確認離席', exact: true }).click()
   await expect(page.getByText(/已離席，桌位待清/)).toBeVisible()
   await page.getByRole('button', { name: /整梯清桌釋出/ }).click()
-  await page.getByRole('button', { name: '清桌釋出', exact: true }).click()
   await expect(page.getByText(/已清桌釋出/)).toBeVisible()
 
   // 收斂斷言：唯一梯已消化 → 自動整團完成，列移出今日清單（比照散客已離席不列）

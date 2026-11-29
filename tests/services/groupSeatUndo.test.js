@@ -36,7 +36,7 @@ describe('seatGroupBatch 復原快照', () => {
     expect(r.undo).toEqual({ groupId: g.id, batchId: b, tableNumbers: ['101', '102'], prevGroupStatus: before })
   })
 
-  it('接走前梯的待清桌 → 不給 undo（倒回要動前梯資料，不做）', () => {
+  it('接走前梯的待清桌 → 給 undo，快照帶 displaced（原桌與前梯 currentRef）與 settled（前梯因此落的收斂）', () => {
     const g = groupService.create({
       date: TODAY, agencyName: '快樂旅行社', counts: { total: 22 },
       batches: [
@@ -49,7 +49,9 @@ describe('seatGroupBatch 復原快照', () => {
     expect(seating.checkoutGroupBatch(g.id, b1).ok).toBe(true)   // 101、102 待清（currentRef 仍是第一梯）
     const r = seating.seatGroupBatch(g.id, b2)
     expect(r.ok).toBe(true)
-    expect(r.undo).toBeUndefined()
+    expect(r.undo.displaced.map(d => d.tableNumber)).toEqual(['101', '102'])
+    expect(r.undo.displaced[0].ref).toMatchObject({ groupId: g.id, batchId: b1 })
+    expect(r.undo.settled).toEqual([expect.objectContaining({ batchReleased: true, groupCompleted: false })])
   })
 })
 

@@ -99,8 +99,7 @@ test('預配的桌此刻被別組佔 → 報到列標「預配·桌被佔」，�
   await strip.getByRole('button', { name: '余先生 到了，換桌入座' }).click()
   await expect(page.getByText(/到了 · 換桌入座：余先生/)).toBeVisible()
   await expect(page.getByText('原預配 105 被佔 · 換一張空桌')).toBeVisible()
-  await page.getByRole('button', { name: /^106桌/ }).click()
-  await page.getByRole('button', { name: '確認入座', exact: true }).click()
+  await page.getByRole('button', { name: /^106桌/ }).click()   // 沒警示、坐得下 → 點桌即入座（2026-11 一點即成）
   await expect(page.getByText(/✓ 余先生 \d+ 位 → 106 已入座/)).toBeVisible()
 
   const { bookings, tables } = await readState(page)

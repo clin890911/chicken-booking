@@ -6,7 +6,7 @@ import { useBooking } from '../../../contexts/BookingContext'
 import { useAuth } from '../../../contexts/AuthContext'
 import TableCandidatePanel from './TableCandidatePanel'
 import { cancelWithUndo } from '../../../utils/bookingActions'
-import { toastCheckoutWithUndo, clearTablesWithUndo, undoLabel } from '../../../utils/tableUndo'
+import { toastCheckoutWithUndo, toastFinalizeWithUndo, clearTablesWithUndo, undoLabel } from '../../../utils/tableUndo'
 import { seatedText, seatedTablesOf, toastSeatUndo } from '../../../utils/seatFeedback'
 import { seatedMinutes, seatedElapsedLabel } from '../../../utils/diningStage'
 import GroupTableSection from './GroupTableSection'
@@ -73,7 +73,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
   const confirmDialog = useConfirm()
   const {
     blockTable, unblockTable, walkInSeat, undoWalkInSeat, restoreOverriddenAssignment,
-    seatBooking, undoSeatBooking, reseatBookingTables, checkoutBooking, undoCheckoutBooking, finalizeBooking, clearTable, undoClearTable, cancelBooking, undoCancelBooking,
+    seatBooking, undoSeatBooking, checkoutBooking, undoCheckoutBooking, finalizeBooking, clearTable, undoClearTable, cancelBooking, undoCancelBooking,
     setTableOutage, clearTableOutage, releaseOverriddenAssignment,
     settings, groupReservations, bookings, tables,
   } = useBooking()
@@ -224,14 +224,9 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
   const bufferLimit = diningDuration + cleanupBuffer
   const lateThreshold = Math.max(0, diningDuration - 30)
 
-  const handleCheckout = async () => {
+  // 離席／一鍵釋出：不跳確認框（尖峰誤確認比誤按便宜）——按下立刻做，toast 帶 8 秒「復原」。
+  const handleCheckout = () => {
     if (!booking) return
-    const ok = await confirmDialog(
-      isCombo
-        ? `客人已離席？將同時把併桌的 ${bookingTables.length} 張桌（${bookingTables.join('、')}）一起進入「等待清桌」。`
-        : '客人已離席？桌位將進入「等待清桌」狀態',
-      { title: '客人已離席', confirmLabel: '已離席' })
-    if (!ok) return
     const min = minutesSeated()
     const checkedOut = booking
     const r = checkoutBooking(checkedOut.id)
@@ -244,28 +239,19 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
     })
   }
 
-  // 一鍵釋出：已離席 + 清桌完成（跳過待清桌）
-  const handleFinalize = async () => {
+  // 一鍵釋出：已離席 + 清桌完成（跳過待清桌）。復原與「復原離席」同一支（undoCheckoutBooking，快照由 finalizeBooking 帶回）：
+  // 整組桌（含併桌副桌）仍是空桌才倒回用餐中並保留原入座時間；被下一組坐走的安全失敗、不搶。
+  const handleFinalize = () => {
     if (!booking) return
-    const ok = await confirmDialog(
-      isCombo
-        ? `客人已離席且桌面已清理乾淨？將立即釋出併桌的 ${bookingTables.length} 張桌（${bookingTables.join('、')}）。`
-        : '客人已離席且桌面已清理乾淨？桌位將立即可給下一組使用。',
-      { title: '一鍵釋出桌位', confirmLabel: '已離席+清桌' })
-    if (!ok) return
     const min = minutesSeated()
     const releasedBooking = booking
     const releasedTables = bookingTables.length ? bookingTables : [table.number]
     const r = finalizeBooking(releasedBooking.id)
     if (!r.ok) return toast.error(r.error)
-    // 復原窗口：把整組桌（含併桌額外桌）還原為釋出前（重新入座 → dining）
-    toast.action(`${releasedBooking.name} 已離席且 ${releasedTables.join('、')} 已釋出（用餐 ${min} 分）`,
-      { label: '↩ 復原', onClick: () => {
-        const back = reseatBookingTables(releasedBooking.id)
-        if (back.ok) toast.success(`已復原 ${releasedBooking.name} 至 ${releasedTables.join('、')}`)
-        else toast.error('無法復原：' + back.error)
-      } },
-      { duration: 8000 })
+    toastFinalizeWithUndo(r, {
+      message: `${releasedBooking.name} 已離席且 ${releasedTables.join('、')} 已釋出（用餐 ${min} 分）`,
+      name: releasedBooking.name, undoCheckoutBooking, toast,
+    })
     onClose?.()
   }
 
@@ -632,7 +618,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
                 </p>
                 {/* 用餐中加人／補過敏備註：原地改（只開放人數＋備註，桌位不動）；取代原本空殼的「訂單明細」 */}
                 <button onClick={() => setEditingBooking(true)} className={`${SEAT_SECONDARY} w-full text-sm`}>改人數／備註</button>
-                {/* 次要：直接釋出（已清桌完成），降權重、較小較淡、保留 confirm */}
+                {/* 次要：直接釋出（已清桌完成），降權重、較小較淡；不問確認，toast 帶「復原釋出」 */}
                 <button
                   onClick={handleFinalize}
                   className="w-full text-xs text-chicken-brown/55 hover:text-chicken-brown font-bold underline underline-offset-2 py-2 min-h-[44px]"

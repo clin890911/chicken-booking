@@ -88,6 +88,7 @@ for (const vp of [{ name: 'iPad 橫', width: 1180, height: 820 }, { name: 'iPad 
     expect(Math.abs(after.height - before.height) / before.height).toBeLessThanOrEqual(0.05)
 
     // 確認鈕在左欄面板底部（面板內最下方、在地圖左邊）
+    await panel.getByRole('button', { name: '＋再加一桌（併桌）' }).click()   // 2026-11 尖峰精簡：單選無警示會一點即入座；這支驗橫幅版面，所以先進併桌狀態讓橫幅「確認」留著
     await mapTable(page, '105').click()
     const confirmBtn = panel.getByRole('button', { name: '確認入座', exact: true })
     await expect(confirmBtn).toBeEnabled()
@@ -103,9 +104,10 @@ for (const vp of [{ name: 'iPad 橫', width: 1180, height: 820 }, { name: 'iPad 
   })
 }
 
-test('A2 iPad 橫：選桌模式點 101 再點 103 → 只選 103；按「＋再加一桌」後點 108 → 103＋108', async ({ page }) => {
+test('A2 iPad 橫：選桌模式點 105 再點 102（兩張都有預配警示）→ 只選 102；按「＋再加一桌」後點 108 → 102＋108', async ({ page }) => {
+  // 2026-11 尖峰精簡：沒有警示的單桌會一點即入座；要驗「點桌＝改選、併桌靠＋再加一桌」就得用有警示的桌（105／102 各有他筆預配）
   await page.clock.setFixedTime(at('11:50'))
-  await seed(page, { tables: TABLES(), bookings: [WALK, CHEN] })
+  await seed(page, { tables: TABLES(), bookings: [WALK, CHEN, LIN, LI] })
   await loginToOps(page)
   await page.setViewportSize({ width: 1180, height: 820 })
   await strip(page).getByRole('button', { name: '陳小姐 到了，換桌入座' }).click()
@@ -114,20 +116,20 @@ test('A2 iPad 橫：選桌模式點 101 再點 103 → 只選 103；按「＋再
   await expect(panel).not.toContainText('擠一擠也還差')
   const toggle = panel.getByRole('button', { name: '＋再加一桌（併桌）' })
   const tBefore = await toggle.boundingBox()
-  await mapTable(page, '101').click()
-  await expect(panel).toContainText('已選：101')
+  await mapTable(page, '105').click()
+  await expect(panel).toContainText('已選：105')
   const tAfter = await toggle.boundingBox()
   // P2（verify-final）：「＋再加一桌」與「清空已選桌」不貼在一起（同一行時水平間距 ≥24px）
   const clearBox = await panel.getByTestId('mode-clear-selection').boundingBox()
   if (Math.abs(clearBox.y - tAfter.y) < tAfter.height) expect(clearBox.x - (tAfter.x + tAfter.width)).toBeGreaterThanOrEqual(24)
   expect(Math.abs(tAfter.y - tBefore.y), `＋再加一桌 y ${tBefore.y} → ${tAfter.y}`).toBeLessThanOrEqual(1)
-  await mapTable(page, '103').click()
-  await expect(panel).toContainText('已選：103')
-  await expect(panel).not.toContainText('101 +')
+  await mapTable(page, '102').click()
+  await expect(panel).toContainText('已選：102')
+  await expect(panel).not.toContainText('105 +')
   await panel.getByRole('button', { name: '＋再加一桌（併桌）' }).click()
   await mapTable(page, '108').click()
-  await expect(panel).toContainText('已選：103 + 108')
-  await expect(panel.getByTestId('mode-excess')).toContainText('4 位用了 2 桌 12 席')
+  await expect(panel).toContainText('已選：102 + 108')
+  await expect(panel.getByTestId('mode-excess')).toContainText('4 位用了 2 桌 10 席')
   await panel.getByRole('button', { name: '取消', exact: true }).click()
   const { bookings } = await readState(page)
   expect(bookings.find(b => b.id === CHEN.id)).toMatchObject({ status: 'confirmed', assignedTableId: '106' })
@@ -182,8 +184,7 @@ test('A4 今日卡片：預配桌被佔 → 「到了 · 換桌入座」進同�
   await card.getByRole('button', { name: '陳小姐 到了，換桌入座' }).click()
   const panel = page.getByTestId('mode-banner')
   await expect(panel).toContainText('到了 · 換桌入座：陳小姐 4 位')
-  await mapTable(page, '108').click()
-  await panel.getByRole('button', { name: '確認入座', exact: true }).click()
+  await mapTable(page, '108').click()   // 沒警示、坐得下 → 一點即入座
   await expect(page.getByText(/✓ 陳小姐 4 位 → 108 已入座/)).toBeVisible()
   const { bookings, tables } = await readState(page)
   expect(bookings.find(b => b.id === CHEN.id)).toMatchObject({ status: 'arrived', assignedTableId: '108' })
@@ -214,6 +215,7 @@ for (const vp of [{ name: 'iPad 橫', width: 1180, height: 820 }, { name: 'iPad 
     await page.setViewportSize({ width: vp.width, height: vp.height })
     await strip(page).getByRole('button', { name: '陳小姐 到了，換桌入座' }).click()
     const panel = page.getByTestId('mode-banner')
+    await panel.getByRole('button', { name: '＋再加一桌（併桌）' }).click()   // 2026-11 尖峰精簡：單選無警示會一點即入座；這支驗橫幅版面，所以先進併桌狀態讓橫幅「確認」留著
     await mapTable(page, '108').click()
     const confirmBtn = panel.getByRole('button', { name: '確認入座', exact: true })
     const cb = await confirmBtn.boundingBox()
@@ -427,6 +429,7 @@ for (const vp of [{ name: 'iPad 橫', width: 1180, height: 820 }, { name: 'iPad 
     const leftBefore = await rectOf(page, '[data-testid="ops-left-col"]')
     await strip(page).getByRole('button', { name: '陳小姐 到了，換桌入座' }).click()
     const panel = page.getByTestId('mode-banner')
+    await panel.getByRole('button', { name: '＋再加一桌（併桌）' }).click()   // 2026-11 尖峰精簡：單選無警示會一點即入座；這支驗橫幅版面，所以先進併桌狀態讓橫幅「確認」留著
     await mapTable(page, '108').click()
     const confirmBtn = panel.getByRole('button', { name: '確認入座', exact: true })
     const cb = boxToRect(await confirmBtn.boundingBox())

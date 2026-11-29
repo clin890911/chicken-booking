@@ -3,6 +3,7 @@ import { useBooking } from '../../../contexts/BookingContext'
 import { useToast, useConfirm } from '../../ui/Toast'
 import { toastGroupSeated } from '../../../utils/seatFeedback'
 import { nextBatchForTable } from '../../../utils/groupLive'
+import { toastGroupReleasedWithUndo, toastNextBatchWithUndo } from '../../../utils/tableUndo'
 
 // TableDrawer 內的「團體桌」資訊與操作區，三種情境：
 // 1. vacant 但被今日團體 hold（groupHold）→ 顯示團資訊＋「梯次入座」；散客入座降為次按鈕＋confirm
@@ -17,7 +18,7 @@ import { nextBatchForTable } from '../../../utils/groupLive'
 //    單桌清桌走 clearGroupTable（清完本梯最後一桌自動落 releasedAt／結團），有「↩ 復原」。
 export default function GroupTableSection({ table, groupRef, groupBatch, groupHold, perms, onWalkInOverride, onReseatBatch, onGroupMove, onGroupAdd, onClose }) {
   const {
-    tables, seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, releaseGroupBatch, finalizeGroup, seatNextBatchOnTable,
+    tables, seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, releaseGroupBatch, finalizeGroup, seatNextBatchOnTable, undoSeatNextBatchOnTable, undoReleaseGroupBatch, groupBatchSeatUndoable,
     checkoutGroupTable, undoGroupCheckout, clearGroupTable, undoClearGroupTable,
   } = useBooking()
   const toast = useToast()
@@ -68,13 +69,17 @@ export default function GroupTableSection({ table, groupRef, groupBatch, groupHo
       { duration: 8000 })
   }
 
+  // 梯次入座／整梯離席／整梯清桌釋出／清桌＋接下一梯：不跳確認框（尖峰誤確認比誤按便宜）——按下立刻做，
+  // toast 帶 8 秒「復原」；復原只倒這一動實際改到的桌、桌被別組佔走就安全失敗（service 層守門）。
+  // 入座若沒有復原（接走散客待清桌、本梯有桌早已坐著）→ 退回確認框：既不問也不能倒的動作不放行
   const handleSeatHold = async () => {
-    const tablesTxt = (batch.tableNumbers || []).join('、')
-    const ok = await confirm(
-      `確認 ${g.agencyName || '團體'} ${batch.label}（${batch.guests} 人）入座？整梯 ${(batch.tableNumbers || []).length} 桌：${tablesTxt}`,
-      { title: '梯次入座', confirmLabel: '確認入座' },
-    )
-    if (!ok) return
+    if (!groupBatchSeatUndoable?.(g.id, batch.id)) {
+      const ok = await confirm(
+        `確認 ${g.agencyName || '團體'} ${batch.label}（${batch.guests} 人）入座？整梯 ${(batch.tableNumbers || []).length} 桌：${(batch.tableNumbers || []).join('、')}\n（此次入座無法一鍵復原）`,
+        { title: '梯次入座', confirmLabel: '確認入座' },
+      )
+      if (!ok) return
+    }
     const r = seatGroupBatch(g.id, batch.id)
     if (!r.ok) {
       toast.error('入座失敗：' + r.error)
@@ -95,12 +100,7 @@ export default function GroupTableSection({ table, groupRef, groupBatch, groupHo
     offerCheckoutUndo(`${table.number} 已離席，桌位待清（${g.agencyName || '團體'} ${batch?.label || ''}）`, r.snapshot)
   }
 
-  const handleCheckout = async () => {
-    const ok = await confirm(
-      `${g.agencyName || '團體'} ${batch?.label || '此梯'} 整梯離席（${batchDiningCount} 桌）？桌位將進入等待清桌。`,
-      { title: '梯次離席', confirmLabel: '確認離席' },
-    )
-    if (!ok) return
+  const handleCheckout = () => {
     const r = checkoutGroupBatch(g.id, batch.id)
     if (!r.ok) return toast.error('離席失敗：' + r.error)
     offerCheckoutUndo(`${g.agencyName} ${batch?.label || ''} 已離席，桌位待清`, r.snapshot)
@@ -118,15 +118,10 @@ export default function GroupTableSection({ table, groupRef, groupBatch, groupHo
     onClose?.()
   }
 
-  const handleClearAndNext = async () => {
-    const ok = await confirm(
-      `清桌完成，並讓 ${nextBatch.label}（${nextBatch.guests} 人）接續入座 ${table.number}？`,
-      { title: '清桌＋接下一梯', confirmLabel: '清桌＋入座' },
-    )
-    if (!ok) return
+  const handleClearAndNext = () => {
     const r = seatNextBatchOnTable(table.number, g.id, nextBatch.id)
     if (!r.ok) return toast.error('接梯失敗：' + r.error)
-    toast.success(`${table.number} 已清桌，${g.agencyName} ${nextBatch.label} 入座`)
+    toastNextBatchWithUndo(r, { message: `${table.number} 已清桌，${g.agencyName} ${nextBatch.label} 入座`, undoSeatNextBatchOnTable, toast })
   }
 
   // 單桌清桌（S3/S4）：清完本梯最後一桌 → 本梯自動標「此梯完成」；全部梯都完成 → 自動整團完成。
@@ -147,15 +142,12 @@ export default function GroupTableSection({ table, groupRef, groupBatch, groupHo
   }
 
   // 整梯清桌釋出：一次清掉本梯所有待清桌、釋放座位（不結束整團）
-  const handleReleaseBatch = async () => {
-    const ok = await confirm(
-      `整梯清桌釋出？將把 ${g.agencyName || '此團'} ${batch?.label || '此梯'} 的 ${batchCleaningCount} 張待清桌一次清為空桌、釋放座位。`,
-      { title: '整梯清桌釋出', confirmLabel: '清桌釋出' },
-    )
-    if (!ok) return
+  const handleReleaseBatch = () => {
     const r = releaseGroupBatch(g.id, batch.id)
     if (!r.ok) return toast.error('清桌失敗：' + r.error)
-    toast.success(`${g.agencyName} ${batch?.label || ''} 已清桌釋出（${(r.cleared || []).length} 桌）`)
+    toastGroupReleasedWithUndo(r, {
+      message: `${g.agencyName} ${batch?.label || ''} 已清桌釋出（${(r.cleared || []).length} 桌）`, undoReleaseGroupBatch, toast,
+    })
     onClose?.()
   }
 

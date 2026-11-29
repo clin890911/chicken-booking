@@ -660,11 +660,14 @@ export function BookingProvider({ children }) {
     const before = bookingService.getById(bookingId)
     const tbl = before?.assignedTableId ? tableService.getByNumber(before.assignedTableId) : null
     const min = minutesSeated(tbl)
+    // 一鍵釋出復原快照：與離席同一支（checkoutSnapshot）——釋出會清掉 currentBookingId／seatedAt，只能動手前拍；
+    // 復原走 undoCheckoutBooking（桌仍是空桌才倒回用餐中，被下一組用了就安全失敗）
+    const undo = seatingService.checkoutSnapshot(bookingId)
     const r = seatingService.finalizeBooking(bookingId)
     refresh()
     syncCloudSoon()
     if (r.ok && before) safeNotify(() => tg.notifyBookingCompleted(before, min))
-    return r
+    return r.ok ? { ...r, undo } : r
   }
   const clearTable = (number) => { seatingService.clearTable(number); refresh(); syncCloudSoon() }
   const releaseCheckedOutTables = (bookingId) => { const r = seatingService.releaseCheckedOutTables(bookingId); if (r?.released?.length) { refresh(); syncCloudSoon() } return r }
@@ -959,13 +962,21 @@ export function BookingProvider({ children }) {
   const undoSeatGroupBatch = (snapshot) => { const r = seatingService.undoSeatGroupBatch(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const checkoutGroupBatch = (groupId, batchId) => { const r = seatingService.checkoutGroupBatch(groupId, batchId); refresh(); syncCloudSoon(); return r }
   const releaseGroupBatch = (groupId, batchId) => { const r = seatingService.releaseGroupBatch(groupId, batchId); refresh(); syncCloudSoon(); return r }
+  // 整梯清桌釋出的復原：只倒仍是空桌的那幾張，連同落下的 releasedAt／結團一併倒回（見 seatingService.undoReleaseGroupBatch）
+  const undoReleaseGroupBatch = (snapshot) => { const r = seatingService.undoReleaseGroupBatch(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const seatNextBatchOnTable = (tableNumber, groupId, batchId) => { const r = seatingService.seatNextBatchOnTable(tableNumber, groupId, batchId); refresh(); syncCloudSoon(); return r }
+  // 「清桌＋接下一梯」的復原：桌仍是本梯用餐中才倒回待清（見 seatingService.undoSeatNextBatchOnTable）
+  const undoSeatNextBatchOnTable = (snapshot) => { const r = seatingService.undoSeatNextBatchOnTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   // 團體單桌操作（2026-11 尖峰：團體一桌先吃完不必整梯處理）：這桌離席／逐桌清桌（含收斂）／換桌／加桌，以及兩種復原
   const checkoutGroupTable = (tableNumber) => { const r = seatingService.checkoutGroupTable(tableNumber); refresh(); syncCloudSoon(); return r }
   const undoGroupCheckout = (snapshot) => { const r = seatingService.undoGroupCheckout(snapshot); refresh(); syncCloudSoon(); return r }
   const clearGroupTable = (tableNumber) => { const r = seatingService.clearGroupTable(tableNumber); refresh(); syncCloudSoon(); return r }
   const undoClearGroupTable = (snapshot) => { const r = seatingService.undoClearGroupTable(snapshot); refresh(); syncCloudSoon(); return r }
   const moveGroupTable = (fromTable, toTable, expected) => { const r = seatingService.moveGroupTable(fromTable, toTable, expected); refresh(); syncCloudSoon(); return r }
+  const undoMoveGroupTable = (snapshot) => { const r = seatingService.undoMoveGroupTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
+  const groupBatchSeatUndoable = (groupId, batchId, swap) => seatingService.canUndoSeatGroupBatch(groupId, batchId, swap)
+  const undoAddGroupBatchTable = (groupId, batchId, tableNumber) => { const r = seatingService.undoAddGroupBatchTable(groupId, batchId, tableNumber); if (r?.ok) { refresh(); syncCloudSoon() } return r }
+  const undoReseatGroupBatchTable = (snapshot) => { const r = seatingService.undoReseatGroupBatchTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const addGroupBatchTable = (groupId, batchId, tableNumber) => { const r = seatingService.addGroupBatchTable(groupId, batchId, tableNumber); refresh(); syncCloudSoon(); return r }
   const finalizeGroup = (groupId) => { const r = seatingService.finalizeGroup(groupId); refresh(); syncCloudSoon(); return r }
   const reseatGroupBatchTable = (groupId, batchId, fromTable, toTable) => { const r = seatingService.reseatGroupBatchTable(groupId, batchId, fromTable, toTable); refresh(); syncCloudSoon(); return r }
@@ -1020,8 +1031,9 @@ export function BookingProvider({ children }) {
     // 2026-11 B 包留尾：團體梯次系列、清桌、離席後釋出也一起轉（同一個失敗句不該因入口不同而一個友善、一個原文）。
     ...withFriendlyErrors({ assignBookingToTable, assignBookingTablesMulti, seatBooking, seatBookingAllTables, undoSeatPreassigned, assignAndSeatBooking, undoSeatBooking, reseatBookingTables, checkoutBooking, undoCheckoutBooking, finalizeBooking, undoClearTable, cancelBooking, undoCancelBooking, walkInSeat, walkInSeatMulti, undoWalkInSeat, moveTable, replacePendingBookingTables, replaceSeatedBookingTables, undoSeatedMove,
       clearTable, releaseCheckedOutTables,
-      seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, releaseGroupBatch, seatNextBatchOnTable, finalizeGroup, cancelGroup, reseatGroupBatchTable,
-      checkoutGroupTable, undoGroupCheckout, clearGroupTable, undoClearGroupTable, moveGroupTable, addGroupBatchTable }),
+      seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, releaseGroupBatch, undoReleaseGroupBatch, seatNextBatchOnTable, undoSeatNextBatchOnTable, finalizeGroup, cancelGroup, reseatGroupBatchTable,
+      checkoutGroupTable, undoGroupCheckout, clearGroupTable, undoClearGroupTable, moveGroupTable, addGroupBatchTable, undoAddGroupBatchTable, undoReseatGroupBatchTable, undoMoveGroupTable }),
+    groupBatchSeatUndoable,
     findSuitableTables, suggestTable, suggestTableCombo, findReserveCandidates, preassignableTables,
     completeWithoutSeating, undoCompleteWithoutSeating,
     preassignBookingTable, preassignBookingTables, clearBookingPreassign,

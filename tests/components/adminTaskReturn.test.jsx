@@ -90,6 +90,6 @@ it('外部訂位清單改桌成功回原清單，單→多服務只呼叫一次'
 })
 it('外部訂位指派取消／成功都回原來源，保留清單狀態',()=>{
  admin();seedSource();click('外部指派');click('取消');assertReturned()
- click('外部指派');pick('A');act(()=>confirm().click());assertReturned()
+ click('外部指派');pick('A');assertReturned()   // 一點即成：點桌即指派、回原來源
  expect(harness.ctx.assignBookingToTable).toHaveBeenCalledWith('B1','A')
 })
