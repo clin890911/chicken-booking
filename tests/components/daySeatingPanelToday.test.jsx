@@ -276,21 +276,66 @@ describe('不自動帶客人、不給建議桌（店主 2026-11-03）', () => {
     noSuggest()
   })
 
-  it('場次預設保留（導覽）：午餐都配好 → 帶到有未配桌的晚餐場次，但仍不選人', () => {
+  it('進來預設「全天」：全部場次的訂位分段列出；地圖先用有未配桌的場次（晚餐），並標明桌況場次，仍不選人', () => {
     setup({
       tables: [TABLE('105')],
       bookings: [BK('B1', '午客', FUTURE, '12:00', { assignedTableId: '105' }), BK('B3', '晚客', FUTURE, '18:00')],
     })
     mount({ date: FUTURE })
     expect(rowOf('晚客')).toBeTruthy()
-    expect(rowOf('午客')).toBeUndefined()
+    expect(rowOf('午客')).toBeTruthy()
+    expect(container.querySelector('[data-testid="day-seating-section-lunch"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="day-seating-section-dinner"]')).toBeTruthy()
+    expect(container.querySelector('[data-testid="day-seating-summary"]').textContent).toContain('全天 2 組・未配桌 1')
+    expect(container.querySelector('[data-testid="map-seating-label"]').textContent).toBe('桌況：晚餐')
     expect(container.querySelectorAll('[data-key][aria-pressed="true"]')).toHaveLength(0)
     expect(banner()).toBeNull()
     expect(hint()).toBeTruthy()
-    // 引導只看目前場次：切到都配好的午餐（別場還有未配桌）就不該叫人點清單
+    // 點場次只列該場次；引導只看該場次（午餐都配好 → 不叫人點清單）
     act(() => { btns().find(b => b.textContent.trim().startsWith('午餐')).click() })
     expect(rowOf('午客')).toBeTruthy()
+    expect(rowOf('晚客')).toBeUndefined()
+    expect(container.querySelector('[data-testid="map-seating-label"]')).toBeNull()
     expect(hint()).toBeNull()
+    // 再點「全天」恢復全天清單
+    act(() => { btns().find(b => b.textContent.trim().startsWith('全天')).click() })
+    expect(rowOf('午客')).toBeTruthy()
+    expect(rowOf('晚客')).toBeTruthy()
+  })
+
+  it('全天模式選客人：地圖切到該客人的場次、清單維持全天；排位可完成', () => {
+    setup({ tables: [TABLE('105'), TABLE('106')], bookings: [BK('B1', '午客', FUTURE, '12:00'), BK('B3', '晚客', FUTURE, '18:00', { assignedTableId: '106' })] })
+    mount({ date: FUTURE })
+    const label = () => container.querySelector('[data-testid="map-seating-label"]').textContent
+    expect(label()).toBe('桌況：午餐')
+    act(() => { rowOf('晚客').click() })
+    expect(label()).toBe('桌況：晚餐')
+    expect(rowOf('午客')).toBeTruthy()
+    expect(rowOf('晚客').getAttribute('aria-pressed')).toBe('true')
+    act(() => { rowOf('午客').click() })
+    expect(label()).toBe('桌況：午餐')
+    clickTable('105')
+    act(() => { btn('確認').click() })
+    expect(ctx.preassignBookingTable).toHaveBeenCalledWith('B1', '105')
+    expect(rowOf('晚客')).toBeTruthy()
+  })
+
+  it('換日回到「全天」；受控模式（seatingId／onSeatingChange）也能用，場次 id 仍由外部保存', () => {
+    threeBookings()
+    const onSeatingChange = vi.fn()
+    mount({ date: FUTURE, seatingId: 'dinner', onSeatingChange })
+    expect(rowOf('早客')).toBeTruthy()
+    expect(rowOf('晚客')).toBeTruthy()
+    act(() => { btns().find(b => b.textContent.trim().startsWith('晚餐')).click() })
+    expect(rowOf('早客')).toBeUndefined()
+    expect(onSeatingChange).toHaveBeenLastCalledWith('dinner')
+    act(() => { btns().find(b => b.textContent.trim().startsWith('午餐')).click() })
+    expect(onSeatingChange).toHaveBeenLastCalledWith('lunch')
+    expect(rowOf('晚客')).toBeUndefined()
+    render({ ...curProps, date: '2026-11-07' })
+    expect(rowOf('早客')).toBeUndefined() // 11-07 沒有訂位
+    render({ ...curProps, date: FUTURE })
+    expect(rowOf('晚客')).toBeTruthy()
   })
 
   it('沒有未配桌（或唯讀／過去日期）→ 不顯示引導', () => {

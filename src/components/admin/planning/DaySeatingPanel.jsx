@@ -48,6 +48,15 @@ import BookingDetailSheet from '../../booking/BookingDetailSheet'
 //   onBackToCalendar（選用）：「月曆」返回鈕（訂位頁用）
 //   onMoveTable（選用）：今天已鎖桌訂位的「改桌」→ 現場頁 move 模式（同訂位卡 onMove）
 //   onAddBooking（選用）：當天沒有訂位時的「新增訂位」入口（過去日期不給）
+const ALL_DAY = 'all'
+
+// 全天摘要：「全天 4 組・未配桌 2」
+function allDaySummaryText(sections) {
+  const count = sections.reduce((n, x) => n + x.count, 0)
+  const un = sections.reduce((n, x) => n + x.unassigned, 0)
+  return un > 0 ? `全天 ${count} 組・未配桌 ${un}` : `全天 ${count} 組・全部配好`
+}
+
 export default function DaySeatingPanel({
   date, onShiftDay, onBackToCalendar, onOpenGroup, headerStart, onMoveTable, onAddBooking,
   seatingId: seatingIdProp, onSeatingChange, floor: floorProp, onFloorChange,
@@ -74,6 +83,10 @@ export default function DaySeatingPanel({
   const setSeatingId = (id) => (onSeatingChange ? onSeatingChange(id) : setSeatingLocal(id))
   const setFloor = (f) => (onFloorChange ? onFloorChange(f) : setFloorLocal(f))
 
+  // 清單篩選（與「地圖場次」seatingId 是兩個概念）：'all'＝當天全部訂位依場次分段（預設，店主 2026-11-29：
+  //   「點開排位時，會把今天所有訂位列出，要選擇時段才會分」）；場次 id＝只列該場次。
+  //   刻意只放元件內：seatingId（受控時來自規劃頁，與排位地圖共用、不進網址）永遠是真實場次 id，舊行為不變。
+  const [listFilter, setListFilter] = useState(ALL_DAY)
   const [activeKey, setActiveKey] = useState(null) // 'b:<bookingId>' | 'g:<groupId>:<batchId>'
   const [editing, setEditing] = useState(false)    // 排位中（地圖可點選桌）
   const [picked, setPicked] = useState([])         // 已選桌（併桌累加）
@@ -87,6 +100,9 @@ export default function DaySeatingPanel({
   const allItems = useMemo(() => [...list.sections.flatMap(s => s.items), ...list.unscheduled], [list])
   const section = list.sections.find(s => s.seating.id === seatingId) || list.sections[0] || null
   const seating = section?.seating || null
+  const filterSection = listFilter === ALL_DAY ? null : list.sections.find(s => s.seating.id === listFilter) || null
+  const allDay = !filterSection
+  const listSections = allDay ? list.sections.filter(s => s.items.length > 0) : [filterSection]
   const activeItem = activeKey ? allItems.find(i => i.key === activeKey) || null : null
   const activeBooking = activeItem?.kind === 'walkin' ? activeItem.booking : null
   const dayClosed = isDayClosedForClosures(settings, date)
@@ -122,6 +138,7 @@ export default function DaySeatingPanel({
     defaultedFor.current = date
     const sid = defaultSeatingId(list)
     if (sid) setSeatingId(sid)
+    setListFilter(ALL_DAY)
     selectItem(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date])
@@ -264,7 +281,13 @@ export default function DaySeatingPanel({
   }
 
   const switchSeating = (id) => {
-    if (id === seatingId) return
+    if (id === ALL_DAY) {
+      if (allDay) return
+      setListFilter(ALL_DAY)
+      return selectItem(null)
+    }
+    if (id === listFilter && id === seatingId) return
+    setListFilter(id)
     setSeatingId(id)
     // 換場次 → 不選任何客人（清掉前一場的選取），由店員自己點
     selectItem(null)
@@ -294,7 +317,7 @@ export default function DaySeatingPanel({
   const focusTables = assignMode ? picked : (activeItem?.tables || [])
   const totalUnassigned = list.sections.reduce((s, x) => s + x.unassigned, 0)
   // 還沒選人時的引導（只在這個場次有未配桌、而且這裡真的能排時才給；唯讀／公休／過去日期不會出現）
-  const showHint = !activeItem && section?.unassigned > 0 && canPreassign && !dayClosed && !isPast
+  const showHint = !activeItem && (allDay ? totalUnassigned : section?.unassigned) > 0 && canPreassign && !dayClosed && !isPast
 
   return (
     <div className="space-y-3" data-testid="day-seating">
@@ -318,13 +341,14 @@ export default function DaySeatingPanel({
         </div>
         <SegmentedControl
           ariaLabel="場次"
-          value={seating.id}
+          className="max-w-full flex-wrap gap-y-3 phone:rounded-2xl"
+          value={allDay ? ALL_DAY : filterSection.seating.id}
           onChange={switchSeating}
-          options={list.sections.map(s => ({
+          options={[{ key: ALL_DAY, label: '全天', badge: list.sections.reduce((n, x) => n + x.unassigned, 0), title: '當天全部訂位（依場次分段）' }, ...list.sections.map(s => ({
             key: s.seating.id, label: s.seating.name, badge: s.unassigned,
             muted: isSeatingClosed(settings, date, s.seating),
             title: `${s.seating.start}–${s.seating.end} · ${s.count} 組${s.unassigned ? `，未配桌 ${s.unassigned}` : ''}`,
-          }))}
+          }))]}
         />
         {/* 有訂位的日子也要有新增入口（空日另有清單內那顆）；預填本日 */}
         {onAddBooking && !isPast && !dayClosed && allItems.length > 0 && (
@@ -361,11 +385,11 @@ export default function DaySeatingPanel({
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-[minmax(250px,320px)_minmax(0,1fr)] gap-3 items-start">
-        {/* 左：當天這個場次的全部訂位 */}
-        <div ref={listRef} className="bg-white rounded-xl border border-chicken-brown/10 overflow-hidden" aria-label={`${seating.name} 訂位清單`}>
+        {/* 左：全天＝當天全部訂位（依場次分段）；選了場次＝只列該場次 */}
+        <div ref={listRef} className="bg-white rounded-xl border border-chicken-brown/10 overflow-hidden" aria-label={allDay ? '全天訂位清單' : `${filterSection.seating.name} 訂位清單`}>
           <div className="px-3 py-2 border-b border-chicken-brown/[0.08] text-[13px] font-semibold text-chicken-brown/75 tabular-nums" data-testid="day-seating-summary">
-            {sectionSummaryText(section)}
-            {totalUnassigned > section.unassigned && <span className="ml-1.5 font-medium text-chicken-brown/60">（全天 {totalUnassigned}）</span>}
+            {allDay ? allDaySummaryText(list.sections) : sectionSummaryText(filterSection)}
+            {!allDay && totalUnassigned > filterSection.unassigned && <span className="ml-1.5 font-medium text-chicken-brown/60">（全天 {totalUnassigned}）</span>}
           </div>
           {allItems.length === 0 ? (
             <div data-testid="day-seating-empty" className="px-4 py-8 text-center space-y-3">
@@ -377,24 +401,35 @@ export default function DaySeatingPanel({
                 </button>
               )}
             </div>
-          ) : section.items.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-chicken-brown/70">{seating.name} 沒有訂位，可切換上方場次。</p>
+          ) : !allDay && filterSection.items.length === 0 ? (
+            <p className="px-4 py-6 text-sm text-chicken-brown/70">{filterSection.seating.name} 沒有訂位，可切換上方場次。</p>
           ) : (
-            <ul className="divide-y divide-chicken-brown/[0.08]">
-              {section.items.map(item => (
-                <li key={item.key}>
-                  <BookingRow item={item} active={item.key === activeKey} onSelect={() => selectItem(item)} />
-                  {item.key === activeKey && !assignMode && (item.kind === 'group' ? (
-                    <GroupDetail group={item.group} onOpenGroup={onOpenGroup} />
-                  ) : (
-                    <WalkinDetail item={item} editable={editable}
-                      dayClosed={dayClosed} isPast={isPast} held={heldTableNumbers(item.booking, tables).length > 0}
-                      onAssign={() => { setEditing(true); setPicked([]) }}
-                      onMove={startMove} onUnassign={unassign} onMoveTable={onMoveTable} />
-                  ))}
-                </li>
+            <div>
+              {listSections.map(sec => (
+                <div key={sec.seating.id} data-testid={`day-seating-section-${sec.seating.id}`}>
+                  {allDay && (
+                    <div className="px-3 py-1.5 bg-chicken-brown/[0.04] border-y border-chicken-brown/[0.08] text-xs font-bold text-chicken-brown/75 tabular-nums">
+                      {sec.seating.name} {sec.seating.start}–{sec.seating.end} · {sec.count} 組{sec.unassigned > 0 ? `・未配桌 ${sec.unassigned}` : ''}
+                    </div>
+                  )}
+                  <ul className="divide-y divide-chicken-brown/[0.08]">
+                    {sec.items.map(item => (
+                      <li key={item.key}>
+                        <BookingRow item={item} active={item.key === activeKey} onSelect={() => selectItem(item)} />
+                        {item.key === activeKey && !assignMode && (item.kind === 'group' ? (
+                          <GroupDetail group={item.group} onOpenGroup={onOpenGroup} />
+                        ) : (
+                          <WalkinDetail item={item} editable={editable}
+                            dayClosed={dayClosed} isPast={isPast} held={heldTableNumbers(item.booking, tables).length > 0}
+                            onAssign={() => { setEditing(true); setPicked([]) }}
+                            onMove={startMove} onUnassign={unassign} onMoveTable={onMoveTable} />
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
           {list.unscheduled.length > 0 && (
             <p className="px-4 py-2 text-xs text-chicken-brown/70 border-t border-chicken-brown/[0.08]">另有 {list.unscheduled.length} 筆時段不在任何場次內（請到訂位頁處理）。</p>
@@ -440,7 +475,11 @@ export default function DaySeatingPanel({
           )}
           <div className="bg-white rounded-xl border border-chicken-brown/10 p-2">
             <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
-              <SegmentedControl options={[{ key: '1F', label: '1F' }, { key: '2F', label: '2F' }]} value={floor} onChange={setFloor} ariaLabel="樓層" />
+              <div className="flex items-center gap-2 flex-wrap">
+                <SegmentedControl options={[{ key: '1F', label: '1F' }, { key: '2F', label: '2F' }]} value={floor} onChange={setFloor} ariaLabel="樓層" />
+                {/* 全天清單時地圖仍是某一場次的桌況：標明是哪一場（選了客人會跟著切到他的場次） */}
+                {allDay && <span data-testid="map-seating-label" className="text-xs font-bold text-chicken-brown/75 whitespace-nowrap">桌況：{seating.name}</span>}
+              </div>
               <div className="flex items-center gap-3 text-xs font-semibold text-chicken-brown/70 flex-wrap">
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: '#ea580c' }} />散客</span>
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: '#4f46e5' }} />團客</span>
