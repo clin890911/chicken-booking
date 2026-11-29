@@ -1420,10 +1420,11 @@ function seatUndoableTables(tableNumbers, groupId, batchId) {
   })
 }
 // 給 UI：這次梯次入座有沒有復原？沒有（例如接走散客待清桌、重按）就退回確認框，不能既不問也不能倒。
-export function canUndoSeatGroupBatch(groupId, batchId) {
+export function canUndoSeatGroupBatch(groupId, batchId, swap = null) {
   const batch = (groupService.getById(groupId)?.batches || []).find(b => b.id === batchId)
   if (!batch) return false
-  const nums = batch.tableNumbers || []
+  // swap＝改派預演：圈桌的 from 換成 to 之後再判斷（改派桌位最後那一下整梯入座）
+  const nums = (batch.tableNumbers || []).map(n => (swap && String(n) === String(swap.from) ? String(swap.to) : n))
   // 有桌被佔／停用 → 這次入座會被 seatGroupBatch 擋下（走改派），根本不會動資料，不需要為它問確認
   const blocked = nums.some(n => {
     const t = tableService.getByNumber(n)
@@ -1975,6 +1976,7 @@ export function moveGroupTable(fromTable, toTable, expected = {}) {
   if (r.error) return { ok: false, error: r.error }
   const err = groupTargetError(r.group, r.batch, toTable)
   if (err) return { ok: false, error: err }
+  const claims = tableClaimsNow(fromTable, groupId)   // 復原守門：原桌「換桌當下」已有的預配／別團圈桌才算原狀
   tableService.setStatus(String(toTable), 'dining', {
     currentBookingId: null,
     currentRef: { type: 'group', groupId, batchId },
@@ -1986,13 +1988,27 @@ export function moveGroupTable(fromTable, toTable, expected = {}) {
   } else {
     groupService.addBatchTable(groupId, batchId, toTable)   // 圈桌與桌況不一致的舊資料：至少把新桌補進圈桌
   }
-  return { ok: true, from: String(fromTable), to: String(toTable) }
+  return { ok: true, from: String(fromTable), to: String(toTable), undo: { groupId, batchId, from: String(fromTable), to: String(toTable), claims } }
+}
+
+// 某桌「現在」的預配與別團圈桌（團體換桌復原的守門快照）：回 { bookings:[id], groups:[groupId] }。
+// 預配＝時段與「現在入座」佔用區間重疊的他筆有效訂位；別團圈桌＝今日其他未釋出梯次圈了這張桌。
+function tableClaimsNow(tableNumber, groupId) {
+  const settings = getSettings()
+  const date = todayStr()
+  const window = assignmentWindow({ mode: 'now' }, settings)
+  const bookings = preassignConflicts(bookingService.listAll(), tableNumber, { date, window }, settings)
+    .filter(c => c.overlaps).map(c => String(c.booking.id))
+  const groups = groupService.listActiveByDate(date)
+    .filter(g => g.id !== groupId && (g.batches || []).some(b => !b.releasedAt && (b.tableNumbers || []).map(String).includes(String(tableNumber))))
+    .map(g => String(g.id))
+  return { bookings, groups }
 }
 
 // 團體換桌的復原：把 to（本梯用餐中）搬回 from。★ 與反向呼叫 moveGroupTable 不同：from 本來就是這一梯的桌，
 // 不能套 groupTargetError（兩梯共用圈桌時會被「已圈給本團第二梯」擋下；原桌有預配也是原狀）。
 // 只守：本梯未釋出、圈桌仍是換桌後的樣子（含 to、不含 from）、to 仍是本梯用餐中、from 仍是沒人用的空桌且今日可用。
-export function undoMoveGroupTable({ groupId, batchId, from, to } = {}) {
+export function undoMoveGroupTable({ groupId, batchId, from, to, claims = null } = {}) {
   const r = seatedGroupBatchOf(groupId, batchId)
   if (r.error) return { ok: false, error: r.error }
   const nums = (r.batch.tableNumbers || []).map(String)
@@ -2007,6 +2023,13 @@ export function undoMoveGroupTable({ groupId, batchId, from, to } = {}) {
     return { ok: false, code: 'table-occupied', error: `${from} 已被別組使用（${statusZh(f.status)}），未復原` }
   }
   if (!tableUsableToday(f)) return { ok: false, error: outOfServiceError(from) }
+  // 換桌之後才出現的預配（時段重疊）或別團圈桌 → 倒回去會壓到別人，拒絕；換桌當下就有的是原狀（claims 快照）
+  if (claims) {
+    const now = tableClaimsNow(from, groupId)
+    const newBooking = now.bookings.some(id => !claims.bookings.includes(id))
+    const newGroup = now.groups.some(id => !claims.groups.includes(id))
+    if (newBooking || newGroup) return { ok: false, code: 'new-claim', error: `${from} 換桌後已被排給別組（${newGroup ? '別團保留' : '他筆預配'}），未復原` }
+  }
   tableService.setStatus(String(from), 'dining', {
     currentBookingId: null, currentRef: { type: 'group', groupId, batchId }, seatedAt: t.seatedAt || new Date().toISOString(),
   })

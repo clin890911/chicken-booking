@@ -335,7 +335,7 @@ describe('S6 moveGroupTable（團體已入座換桌）', () => {
     const seatedAt = t('101').seatedAt
     vi.setSystemTime(new Date(`${TODAY}T12:30:00`))
     const r = seating.moveGroupTable('101', '104')
-    expect(r).toEqual({ ok: true, from: '101', to: '104' })
+    expect(r).toMatchObject({ ok: true, from: '101', to: '104' })
     expect(t('104')).toMatchObject({ status: 'dining', currentRef: { type: 'group', groupId: g.id, batchId: b }, seatedAt })
     expect(t('101')).toMatchObject({ status: 'vacant', currentRef: null })
     expect(batchOf(g.id, b).tableNumbers).toEqual(['104', '102'])

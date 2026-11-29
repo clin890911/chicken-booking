@@ -974,7 +974,7 @@ export function BookingProvider({ children }) {
   const undoClearGroupTable = (snapshot) => { const r = seatingService.undoClearGroupTable(snapshot); refresh(); syncCloudSoon(); return r }
   const moveGroupTable = (fromTable, toTable, expected) => { const r = seatingService.moveGroupTable(fromTable, toTable, expected); refresh(); syncCloudSoon(); return r }
   const undoMoveGroupTable = (snapshot) => { const r = seatingService.undoMoveGroupTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
-  const groupBatchSeatUndoable = (groupId, batchId) => seatingService.canUndoSeatGroupBatch(groupId, batchId)
+  const groupBatchSeatUndoable = (groupId, batchId, swap) => seatingService.canUndoSeatGroupBatch(groupId, batchId, swap)
   const undoAddGroupBatchTable = (groupId, batchId, tableNumber) => { const r = seatingService.undoAddGroupBatchTable(groupId, batchId, tableNumber); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const undoReseatGroupBatchTable = (snapshot) => { const r = seatingService.undoReseatGroupBatchTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const addGroupBatchTable = (groupId, batchId, tableNumber) => { const r = seatingService.addGroupBatchTable(groupId, batchId, tableNumber); refresh(); syncCloudSoon(); return r }

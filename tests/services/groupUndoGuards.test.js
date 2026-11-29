@@ -86,12 +86,31 @@ describe('團體換桌專用復原 undoMoveGroupTable', () => {
     expect(t('105')).toMatchObject({ status: 'vacant', currentRef: null })
     expect(g(grp.id).batches[0].tableNumbers).toEqual(['101', '102'])
   })
-  it('原桌之後有他筆預配也照樣倒回（原狀）', () => {
+  it('換桌當下原桌就有的預配＝原狀，復原照樣倒回；換桌之後才出現的預配／別團圈桌 → 拒絕', () => {
     const { grp, b1 } = twoBatch()
     seating.seatGroupBatch(grp.id, b1)
-    seating.moveGroupTable('101', '105', { groupId: grp.id, batchId: b1 })
-    bookingService.create({ name: '預配', phone: '0912345678', guests: 2, date: TODAY, timeSlot: '11:30', source: 'phone', status: 'confirmed', assignedTableId: '101' })
-    expect(seating.undoMoveGroupTable({ groupId: grp.id, batchId: b1, from: '101', to: '105' }).ok).toBe(true)
+    const pre = bookingService.create({ name: '原有預配', phone: '0912345678', guests: 2, date: TODAY, timeSlot: '11:30', source: 'phone', status: 'confirmed', assignedTableId: '101' })
+    const r = seating.moveGroupTable('101', '105', { groupId: grp.id, batchId: b1 })
+    expect(r.undo.claims.bookings).toEqual([String(pre.id)])
+    expect(seating.undoMoveGroupTable(r.undo).ok).toBe(true)
+  })
+  it('★ 換桌之後原桌才被排了時段重疊的預配 → 拒絕、不壓到那組', () => {
+    const { grp, b1 } = twoBatch()
+    seating.seatGroupBatch(grp.id, b1)
+    const r = seating.moveGroupTable('101', '105', { groupId: grp.id, batchId: b1 })
+    bookingService.create({ name: '新預配', phone: '0912345678', guests: 2, date: TODAY, timeSlot: '11:30', source: 'phone', status: 'confirmed', assignedTableId: '101' })
+    const u = seating.undoMoveGroupTable(r.undo)
+    expect(u.ok).toBe(false)
+    expect(t('105').status).toBe('dining')
+    expect(g(grp.id).batches[0].tableNumbers).toEqual(['105', '102'])
+  })
+  it('★ 換桌之後原桌被別團圈走（未釋出梯次）→ 拒絕', () => {
+    const { grp, b1 } = twoBatch()
+    seating.seatGroupBatch(grp.id, b1)
+    const r = seating.moveGroupTable('101', '105', { groupId: grp.id, batchId: b1 })
+    groupService.create({ date: TODAY, agencyName: 'B社', counts: { total: 6 }, batches: [{ label: 'B一梯', timeSlot: '13:00', tableNumbers: ['101'], guests: 6 }] })
+    expect(seating.undoMoveGroupTable(r.undo).ok).toBe(false)
+    expect(t('105').status).toBe('dining')
   })
   it('★ 原桌已被別組坐走 → 不搶、圈桌不動', () => {
     const { grp, b1 } = twoBatch()
@@ -131,5 +150,17 @@ describe('canUndoSeatGroupBatch：梯次入座有沒有復原', () => {
     const { grp, b1 } = twoBatch()
     seating.seatGroupBatch(grp.id, b1)
     expect(seating.canUndoSeatGroupBatch(grp.id, b1)).toBe(false)
+  })
+})
+
+describe('canUndoSeatGroupBatch 改派預演（swap）', () => {
+  it('★ 改派後的整梯入座會接走散客待清桌 → 沒有復原；換成空桌 → 有', () => {
+    const { grp, b1 } = twoBatch(['101', '102'], ['103'])
+    const bk = bookingService.create({ name: '散客', phone: '0912345678', guests: 2, date: TODAY, timeSlot: '11:00', source: 'phone', status: 'arrived' })
+    tableService.seatTable('103', bk.id); tableService.checkoutTable('103')
+    const other = bookingService.create({ name: '佔桌', phone: '0912345678', guests: 2, date: TODAY, timeSlot: '11:00', source: 'phone', status: 'arrived' })
+    tableService.seatTable('101', other.id)   // 101 被佔
+    expect(seating.canUndoSeatGroupBatch(grp.id, b1, { from: '101', to: '103' })).toBe(false)
+    expect(seating.canUndoSeatGroupBatch(grp.id, b1, { from: '101', to: '104' })).toBe(true)
   })
 })
