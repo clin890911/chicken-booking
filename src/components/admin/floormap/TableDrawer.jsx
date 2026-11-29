@@ -468,17 +468,12 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
           // 配色跟著地圖走：預配桌 2026-08 起在桌況圖上是藍色虛線（PREASSIGN_COLOR），
           // 抽屜再用橘色會變成同一件事兩種顏色，店員得各記一套。
           <div className="px-3 py-2 bg-blue-50 border border-dashed border-blue-300 rounded-lg text-xs">
-            <span className="font-bold text-blue-800">已預配：</span>
-            <span className="text-blue-800/90">排位規劃已預先配給 {preassign.name}（{preassign.guests} 位{preassign.timeSlot ? ` · ${preassign.timeSlot}` : ''}）</span>
-            {/* 依動作分開講（重驗 verify-2 問題 A）：入座＝從現在坐到用完；預訂＝從現在鎖桌到「那組」用完，
-                結果取決於是哪一組 → 由候選名單每顆「預訂」鈕自己標明會不會解除，不在這裡替它下結論。 */}
+            <span className="font-bold text-blue-800">預配給 {preassign.name} · {preassign.guests} 位{preassign.timeSlot ? ` · ${preassign.timeSlot}` : ''}</span>
+            {/* 店主 2026-11-29：說明太長。只留一句「現在帶別組」的結果；預訂會不會解除由候選名單每顆「預訂」鈕自己標明。 */}
             <p className="text-[11px] text-blue-800/70 mt-0.5">
               {nowConflicts().some(c => c.booking.id === preassign.id && c.willRelease)
-                ? '入座：現在讓別組入座會與其用餐時段重疊，入座後這筆預配將解除（需重新指派）。'
-                : '入座：現在讓別組入座不會撞到其用餐時段，這筆預配會保留。'}
-            </p>
-            <p className="text-[11px] text-blue-800/70 mt-0.5">
-              預訂：會從現在鎖桌到那組用完餐；若會撞到這筆預配，下方候選的「預訂」鈕會標明「將解除」。
+                ? '現在帶別組會撞到這筆，入座後要重新排。'
+                : '現在先帶別組沒關係，不影響這筆。'}
             </p>
             {perms.seat && (preassignReseat ? (
               <>

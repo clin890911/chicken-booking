@@ -60,7 +60,7 @@ describe('抽屜路徑覆蓋預配：重疊才解除', () => {
     const yu = yuAt('12:30')
     setCtx([yu])
     mount(<TableDrawer table={T105} booking={null} preassign={yu} groupHold={null} onClose={() => {}} onStartMove={() => {}} mode={{}} />)
-    expect(container.textContent).toContain('入座後這筆預配將解除')
+    expect(container.textContent).toContain('現在帶別組會撞到這筆，入座後要重新排')
     act(() => { btn('散客直接入座').click() })
     // 與現場帶位同口徑：會解除重疊預配 → 先勾「仍要帶這桌」才解鎖（未勾：確認鈕停用、按了也不動）
     expect(btn('確認入座').disabled).toBe(true)
@@ -78,7 +78,7 @@ describe('抽屜路徑覆蓋預配：重疊才解除', () => {
     const yu = yuAt('20:30')
     setCtx([yu])
     mount(<TableDrawer table={T105} booking={null} preassign={yu} groupHold={null} onClose={() => {}} onStartMove={() => {}} mode={{}} />)
-    expect(container.textContent).toContain('這筆預配會保留')
+    expect(container.textContent).toContain('現在先帶別組沒關係，不影響這筆')
     act(() => { btn('散客直接入座').click() })
     expect(overrideBox()).toBeUndefined()                         // 不會解除任何人 → 不必勾選
     act(() => { btn('確認入座').click() })
@@ -162,8 +162,8 @@ describe('抽屜「入座」與「預訂」分開據實（12:00，P 18:00 預配
 
   it('提示分開講：入座→會保留；預訂→看鈕上的標示。Q 17:30 的「預訂」事先標明「將解除 P 18:00 的預配」，「入座」不標', () => {
     mountDrawer()
-    expect(container.textContent).toContain('入座：現在讓別組入座不會撞到其用餐時段，這筆預配會保留')
-    expect(container.textContent).toContain('預訂：會從現在鎖桌到那組用完餐')
+    expect(container.textContent).toContain('現在先帶別組沒關係，不影響這筆')
+    expect(container.textContent).not.toContain('預訂：')
     expect(rowBtn('Q', '預訂').textContent).toBe('預訂（將解除 P 18:00 的預配）')
     expect(rowBtn('Q', '入座').textContent).toBe('入座')
     expect(rowBtn('Q2', '預訂').textContent).toBe('預訂')            // 12:30 鎖到 14:10，不撞 18:00
