@@ -133,6 +133,7 @@ test('#17 iPad 橫：「到了・換桌入座」選桌任務只有一顆取消�
   await page.getByRole('list', { name: '可入座名單' }).getByRole('button', { name: '陳小姐 到了，換桌入座' }).click()
   const panel = page.getByTestId('mode-banner')
   await expect(panel).toContainText('到了 · 換桌入座：陳小姐 4 位')
+  await panel.getByRole('button', { name: '＋再加一桌（併桌）' }).click()   // 2026-11：單選無警示會一點即入座；先進併桌狀態才看得到橫幅確認鈕
   await mapTable(page, '103').click()
   await expect(page.getByRole('button', { name: '取消', exact: true })).toHaveCount(1)
   await expect(panel.getByRole('button', { name: '確認入座', exact: true })).toBeEnabled()

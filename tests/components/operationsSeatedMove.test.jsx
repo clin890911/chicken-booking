@@ -141,7 +141,8 @@ describe('OperationsView × 內嵌新增今日訂位', () => {
     const b = bookingService.create({name:'已到單桌',guests:4,date:'2026-09-19',timeSlot:'13:00',status:'arrived',assignedTableId:'105'})
     tableService.seatTable('105',b.id)
     render();act(() => root.render(<OperationsView pendingMove={{booking:b,seq:2}}/>))
-    click(mapTable('106'));click(byText('取消'))
+    // 2026-11 尖峰精簡：單選、坐得下、無警示的點桌會一點即換；要驗「取消不寫資料」先按「＋再加一桌」進併桌狀態
+    click(byText('＋再加一桌（併桌）'));click(mapTable('106'));click(byText('取消'))
     expect(bookingService.getById(b.id).assignedTableId).toBe('105')
     expect(ctx.replaceSeatedBookingTables).not.toHaveBeenCalled()
   })

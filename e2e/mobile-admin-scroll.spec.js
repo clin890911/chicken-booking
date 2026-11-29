@@ -212,7 +212,7 @@ for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { 
       await expect.poll(() => mapVisibleHeight(page)).toBeGreaterThan(100)
     })
 
-    test('選桌模式（多桌）：橫幅精簡、桌況圖可見、確認入座點得到', async ({ page }) => {
+    test('選桌模式（多桌）：橫幅精簡、桌況圖可見、取消點得到、點桌即入座', async ({ page }) => {
       await page.locator(JUMP).tap()
       const arrive = page.getByRole('button', { name: /到了.*選桌/ }).first()
       await arrive.scrollIntoViewIfNeeded()
@@ -235,12 +235,10 @@ for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { 
       await noHorizontalOverflow(page, '選桌模式')
       await expect(page.locator(JUMP)).toHaveCount(0)
       // 手指放桌況圖上也滑得動：把目標桌滑進來、點下去，橫幅還在
+      // 2026-11 尖峰精簡：單選、無警示、坐得下 → 點桌即入座（不再有橫幅確認鈕）；先確認「取消」點得到，再點桌
+      expect(await hittable(page, await banner.getByRole('button', { name: '取消' }).first().elementHandle())).toBe(true)
       await swipeMapUntilHit(page, tableOf('113'))
       await tapCenter(page, tableOf('113'))
-      const confirm = banner.getByRole('button', { name: /確認/ }).first()
-      await expect(confirm).toBeEnabled()
-      expect(await hittable(page, await confirm.elementHandle())).toBe(true)
-      await banner.getByRole('button', { name: '取消' }).first().tap()
       await expect(banner).toHaveCount(0)
       await expect(page.locator(JUMP)).toBeVisible()
     })
@@ -387,7 +385,7 @@ for (const size of [{ width: 390, height: 480 }, { width: 320, height: 460 }]) {
   test.describe(`窄又矮 ${size.width}×${size.height}`, () => {
     test.use({ viewport: size, hasTouch: true, isMobile: true })
 
-    test('選桌模式：桌況圖有寬度、點得到桌、確認點得到', async ({ page }) => {
+    test('選桌模式：桌況圖有寬度、點得到桌、點桌即入座', async ({ page }) => {
       await login(page)
       await navTo(page, '現場')
       await expect(page.locator(JUMP)).toBeVisible()
@@ -397,11 +395,10 @@ for (const size of [{ width: 390, height: 480 }, { width: 320, height: 460 }]) {
       const banner = page.locator(BANNER)
       await expect(banner).toBeInViewport()
       expect((await page.locator(MAP_SVG).first().boundingBox()).width).toBeGreaterThan(200)
+      // 2026-11 尖峰精簡：點桌即入座（無警示、坐得下），橫幅隨之收起
       await swipeMapUntilHit(page, tableOf('113'))
       await tapCenter(page, tableOf('113'))
-      const confirm = banner.getByRole('button', { name: /確認/ }).first()
-      await expect(confirm).toBeEnabled()
-      expect(await hittable(page, await confirm.elementHandle())).toBe(true)
+      await expect(banner).toHaveCount(0)
     })
   })
 }

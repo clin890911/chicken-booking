@@ -15,6 +15,9 @@ export const undoLabel = {
   walkInSeat: (tables) => `復原帶位 ${[].concat(tables).join('+')}`,
   move: (tables) => `復原換桌 ${[].concat(tables ?? []).join('+')}`.trim(),
   checkout: () => '↩ 復原離席',
+  finalize: () => '↩ 復原釋出',
+  groupRelease: () => '↩ 復原清桌',
+  groupNextBatch: () => '↩ 復原接梯',
   clear: (tables) => (tables.length > 1 ? `↩ 復原清桌（${tables.length}）` : `↩ 復原清桌 ${tables[0]}`),
 }
 
@@ -57,6 +60,49 @@ export function toastCheckoutWithUndo(r, { message, name, undoCheckoutBooking, t
       const u = undoCheckoutBooking(r.undo)
       if (!u?.ok) return toast.error('復原失敗：' + (u?.error || '未知錯誤'))
       toast.info(`已復原：${name || '這組'} 回到用餐中（${u.tableNumbers.join(' + ')}）`)
+    },
+  }, { duration: 8000 })
+}
+
+// 一鍵釋出（離席＋清桌）後的 toast＋復原：抽屜版與今日卡版共用。
+// 快照＝context.finalizeBooking 的 r.undo（checkoutSnapshot：動手前拍）；復原與「復原離席」同一支 undoCheckoutBooking——
+// 釋出後桌是空桌，只要仍沒人用（vacant、無持有者）就倒回用餐中，被下一組坐走就安全失敗、不搶。
+export function toastFinalizeWithUndo(r, { message, name, undoCheckoutBooking, toast }) {
+  if (!r?.undo) { toast.success(message); return }
+  toast.action(message, {
+    label: undoLabel.finalize(),
+    onClick: () => {
+      const u = undoCheckoutBooking(r.undo)
+      if (!u?.ok) return toast.error('復原失敗：' + (u?.error || '未知錯誤'))
+      toast.info(`已復原：${name || '這組'} 回到用餐中（${u.tableNumbers.join(' + ')}）`)
+    },
+  }, { duration: 8000 })
+}
+
+// 團體整梯清桌釋出後的 toast＋復原（GroupTableSection／今日團體卡共用）。r＝context.releaseGroupBatch 的結果（r.snapshot）。
+// 復原只倒這一動清掉的桌、桌已被別組佔走的進 failed 並說明（見 seatingService.undoReleaseGroupBatch）。
+export function toastGroupReleasedWithUndo(r, { message, undoReleaseGroupBatch, toast }) {
+  if (!r?.snapshot) { toast.success(message); return }
+  toast.action(message, {
+    label: undoLabel.groupRelease(),
+    onClick: () => {
+      const u = undoReleaseGroupBatch(r.snapshot)
+      if (!u?.ok) return toast.error('復原失敗：' + (u?.error || '未知錯誤'))
+      if (u.failed?.length) toast.info(`已復原 ${u.restored.join('、')} 為等待清桌；${u.failed.join('、')} 已被下一組使用，未復原`)
+      else toast.success(`已復原 ${u.restored.join('、')} 為等待清桌`)
+    },
+  }, { duration: 8000 })
+}
+
+// 「清桌＋接下一梯入座」後的 toast＋復原。r＝context.seatNextBatchOnTable 的結果（r.undo；接走的不是團體待清桌時沒有）。
+export function toastNextBatchWithUndo(r, { message, undoSeatNextBatchOnTable, toast }) {
+  if (!r?.undo) { toast.success(message); return }
+  toast.action(message, {
+    label: undoLabel.groupNextBatch(),
+    onClick: () => {
+      const u = undoSeatNextBatchOnTable(r.undo)
+      if (!u?.ok) return toast.error('復原失敗：' + (u?.error || '未知錯誤'))
+      toast.success(`已復原 ${u.tableNumber} 為等待清桌（回到前一梯）`)
     },
   }, { duration: 8000 })
 }

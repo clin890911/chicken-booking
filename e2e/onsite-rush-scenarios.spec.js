@@ -189,7 +189,6 @@ test('S5 團體 2 桌用餐中 → 整梯離席 → 復原 → 兩桌回用餐�
 
   await mapTable(page, '101').click()
   await page.getByRole('button', { name: /整梯離席/ }).click()
-  await confirmIfAny(page, '確認離席')
   await expect.poll(async () => tableOf(await readState(page), '101').status).toBe('cleaning')
   expect(tableOf(await readState(page), '102').status).toBe('cleaning')
 
@@ -209,8 +208,7 @@ test('S6 團體已入座 → 點 102「換桌」→ 點空桌 105 →「確認�
 
   await mapTable(page, '102').click()
   await page.getByRole('button', { name: /換桌/ }).click()
-  await mapTable(page, '105').click()
-  await page.getByRole('button', { name: /確認換桌/ }).click()
+  await mapTable(page, '105').click()   // 沒有警示 → 一點就換（不再「確認換桌」），toast 帶復原
 
   await expect.poll(async () => tableOf(await readState(page), '105').status).toBe('dining')
   const s = await readState(page)
@@ -228,8 +226,7 @@ test('S7 團體已入座 → 點 101「加桌」→ 點空桌 105 →「確認�
 
   await mapTable(page, '101').click()
   await page.getByRole('button', { name: /加桌/ }).click()
-  await mapTable(page, '105').click()
-  await page.getByRole('button', { name: /確認加桌/ }).click()
+  await mapTable(page, '105').click()   // 沒有警示 → 一點就加桌（不再「確認加桌」）
 
   await expect.poll(async () => tableOf(await readState(page), '105').status).toBe('dining')
   const s = await readState(page)
@@ -257,14 +254,11 @@ test('S8 團體圈 101/102、101 被散客佔走 → 梯次入座被擋 → 改�
   await page.keyboard.press('Escape') // 關掉 101 抽屜回左欄
   await openGroupRow(page, '尖峰旅行社')
   await page.getByRole('button', { name: /梯次入座/ }).first().click()
-  await page.getByRole('button', { name: '確認入座', exact: true }).click()
   await expect(page.getByText(/101（用餐中）被佔用/)).toBeVisible()
   await expect(page.getByText(/改派桌位：尖峰旅行社/)).toBeVisible()
 
-  // 點空桌 105 → 二步確認 → 整梯入座
+  // 點空桌 105 → 沒有警示，一點就改派＋整梯入座（不再二步確認）
   await mapTable(page, '105').click()
-  await expect(page.getByText(/把 101 改派為 105 並整梯入座/)).toBeVisible()
-  await page.getByRole('button', { name: /確認改派/ }).click()
   await expect(page.getByText(/✓ 尖峰旅行社 .*→ (105＋102|102＋105) 已入座/)).toBeVisible()   // B1：改派後整梯入座同一種成功句
 
   const s = await readState(page)
@@ -361,8 +355,7 @@ test('S12 訂位預配 105、105 被別人佔走 → 報到列標桌被佔、「
   expect(s.bookings.find(b => b.id === YU.id)).toMatchObject({ status: 'confirmed', assignedTableId: '105' })
   expect(tableOf(s, '105').currentBookingId).toBe(OCC.id)
 
-  await mapTable(page, '106').click()
-  await page.getByRole('button', { name: '確認入座', exact: true }).click()
+  await mapTable(page, '106').click()   // 一點即入座
   await expect(page.getByText(/✓ \S+ \d+ 位 → 106 已入座/)).toBeVisible()
   s = await readState(page)
   expect(s.bookings.find(b => b.id === YU.id)).toMatchObject({ status: 'arrived', assignedTableId: '106' })
@@ -384,8 +377,7 @@ test('S13 散客用餐中在 106 → 抽屜換桌 → 點空桌 105 → 新桌�
 
   await mapTable(page, '106').click()
   await page.getByRole('button', { name: /換桌/ }).click()
-  await mapTable(page, '105').click()
-  await page.getByRole('button', { name: /確認換桌|確認/ }).first().click()
+  await mapTable(page, '105').click()   // 已入座換桌、無警示 → 一點即換，toast 帶復原
 
   await expect.poll(async () => tableOf(await readState(page), '105').status).toBe('dining')
   const s = await readState(page)

@@ -67,12 +67,8 @@ test('管理端：登入 → 指派桌位（人工選桌確認）→ 指派成�
   const tableNo = (chipText.match(/用建議桌\s*(?:\d+F・)?(\d+)/) || [])[1]
   expect(tableNo).toBeTruthy()
 
-  // 5) 點該桌（SVG 內 <g> 含桌號文字）→ 進入待確認預覽（A6 二步）
+  // 5) 點該桌（SVG 內 <g> 含桌號文字）→ 沒有警示、一張就坐得下 → 一點即成（2026-11 尖峰精簡，不再按「確認指派」）
   await page.locator(`svg g:has(:text-is("${tableNo}"))`).first().click()
-  await expect(page.getByText(`已選：${tableNo}`)).toBeVisible()
-
-  // 6) 按「確認指派」（✓ 已改成線條圖示，按鈕名稱＝純文字）→ 指派成功（成功 toast）
-  await page.getByRole('button', { name: /確認指派/ }).click()
   await expect(page.getByText(new RegExp(`指派至 ${tableNo}.*可指派下一組`))).toBeVisible()
   const tables = await page.evaluate(() => JSON.parse(localStorage.getItem('chicken_tables_v3') || '[]'))
   expect(tables.find(t => t.number === tableNo).status).toBe('reserved')
@@ -91,10 +87,8 @@ test('管理端：09:00 指派 18:00 的訂位 → 只預配（確認句／toast
   const chipText = await page.getByTestId('mode-apply-suggestion').textContent()
   const tableNo = (chipText.match(/用建議桌\s*(?:\d+F・)?(\d+)/) || [])[1]
 
+  // 一點即成：預配同樣不再按「確認預配」，toast 帶復原
   await page.locator(`svg g:has(:text-is("${tableNo}"))`).first().click()
-  await expect(page.getByText(`已選：${tableNo}`)).toBeVisible()
-  await expect(page.getByText(/確認指派 王大明/)).toHaveCount(0)
-  await page.getByRole('button', { name: '確認預配', exact: true }).click()
   await expect(page.getByText(new RegExp(`王大明（4 位）已預配 ${tableNo}（桌子現在仍可帶位）`))).toBeVisible()
 
   const state = await page.evaluate(() => ({

@@ -16,7 +16,9 @@ vi.mock('../../src/contexts/AuthContext', async (importOriginal) => {
   const actual = await importOriginal()
   return { ...actual, useAuth: () => ({ can: () => true }) }
 })
-vi.mock('../../src/components/ui/Toast', () => ({ useToast: () => toast, useConfirm: () => vi.fn(async () => true) }))
+// confirm 一律回 false：離席／一鍵釋出已不問確認（尖峰精簡 2026-11）——若還有人去問，動作不會執行、測試就紅
+const confirmFn = vi.fn(async () => false)
+vi.mock('../../src/components/ui/Toast', () => ({ useToast: () => toast, useConfirm: () => confirmFn }))
 vi.mock('../../src/contexts/HandoffContext', () => ({ useHandoff: () => ({ canWrite: false }) }))
 
 const TableDrawer = (await import('../../src/components/admin/floormap/TableDrawer')).default
@@ -31,7 +33,7 @@ describe('TableDrawer：離席後「復原離席」走 service 守門', () => {
     Object.assign(ctx, {
       bookings: [booking], waitlist: [], tables: [table], groupReservations: [], settings: {},
       checkoutBooking: vi.fn(() => ({ ok: true, undo: { bookingId: 'B1', prevStatus: 'arrived', tables: [{ number: '105', seatedAt: table.seatedAt }] } })),
-      undoCheckoutBooking: vi.fn(() => ({ ok: false, code: 'table-occupied', error: '105 已被下一組使用（用餐中），未復原' })), finalizeBooking: vi.fn(() => ({ ok: true })),
+      undoCheckoutBooking: vi.fn(() => ({ ok: false, code: 'table-occupied', error: '105 已被下一組使用（用餐中），未復原' })), finalizeBooking: vi.fn(() => ({ ok: true, undo: { bookingId: 'B1', prevStatus: 'arrived', tables: [{ number: '105', seatedAt: table.seatedAt }] } })),
       clearTable: vi.fn(), undoClearTable: vi.fn(), reseatBookingTables: vi.fn(),
       releaseCheckedOutTables: vi.fn(() => ({ ok: true, released: [], skipped: ['105'] })),
       cancelBooking: vi.fn(), undoCancelBooking: vi.fn(), blockTable: vi.fn(), unblockTable: vi.fn(),
@@ -45,10 +47,11 @@ describe('TableDrawer：離席後「復原離席」走 service 守門', () => {
   })
   afterEach(() => { act(() => root?.unmount()); container?.remove(); vi.useRealTimers() })
 
-  it('離席 toast 帶「復原離席」；桌已被下一組坐走 → 復原安全失敗、不直接動桌', async () => {
+  it('離席 toast 帶「復原離席」；桌已被下一組坐走 → 復原安全失敗、不直接動桌（不問確認）', async () => {
     const btn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('客人已離席'))
     expect(btn).toBeTruthy()
     await act(async () => { btn.click() })
+    expect(confirmFn).not.toHaveBeenCalled()
     expect(ctx.checkoutBooking).toHaveBeenCalledWith('B1')
     const [msg, action, opts] = toast.action.mock.calls[0]
     expect(msg).toContain('余先生 已離席')
@@ -57,6 +60,22 @@ describe('TableDrawer：離席後「復原離席」走 service 守門', () => {
     act(() => { action.onClick() })
     expect(ctx.undoCheckoutBooking).toHaveBeenCalledWith({ bookingId: 'B1', prevStatus: 'arrived', tables: [{ number: '105', seatedAt: table.seatedAt }] })
     expect(ctx.clearTable).not.toHaveBeenCalled()
+    expect(toast.error).toHaveBeenCalledWith('復原失敗：105 已被下一組使用（用餐中），未復原')
+  })
+
+  it('一鍵釋出：不問確認；toast 帶「↩ 復原釋出」→ 走 undoCheckoutBooking（與復原離席同一支）；桌被佔走只報錯', async () => {
+    const snap = { bookingId: 'B1', prevStatus: 'arrived', tables: [{ number: '105', seatedAt: table.seatedAt }] }
+    const btn = [...document.querySelectorAll('button')].find(b => b.textContent.includes('直接釋出'))
+    expect(btn).toBeTruthy()
+    await act(async () => { btn.click() })
+    expect(confirmFn).not.toHaveBeenCalled()
+    expect(ctx.finalizeBooking).toHaveBeenCalledWith('B1')
+    const [msg, action] = toast.action.mock.calls[0]
+    expect(msg).toContain('已釋出')
+    expect(action.label).toBe('↩ 復原釋出')
+    act(() => { action.onClick() })
+    expect(ctx.undoCheckoutBooking).toHaveBeenCalledWith(snap)
+    expect(ctx.reseatBookingTables).not.toHaveBeenCalled()
     expect(toast.error).toHaveBeenCalledWith('復原失敗：105 已被下一組使用（用餐中），未復原')
   })
 })

@@ -55,7 +55,7 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false }) }))
 })
 
-test('報到列列出未配桌的訂位 → 到了·選桌 → 點桌 → 確認入座（3 下）；復原 → 回未配桌、桌回空桌', async ({ page }) => {
+test('報到列列出未配桌的訂位 → 到了·選桌 → 點桌（2 下，一點即成）；復原 → 回未配桌、桌回空桌', async ({ page }) => {
   await page.clock.setFixedTime(at('11:40'))
   await seed(page, { tables: [mkTable('105'), mkTable('106', { y: 462 })], bookings: [LIN] })
   await loginToOps(page)
@@ -69,8 +69,7 @@ test('報到列列出未配桌的訂位 → 到了·選桌 → 點桌 → 確認
   await strip.getByRole('button', { name: '林先生 到了，選桌入座' }).click(); taps++
   await expect(page.getByText(/到了 · 選桌入座：林先生 3 位/)).toBeVisible()
   await mapTable(page, '105').click(); taps++
-  await page.getByRole('button', { name: '確認入座', exact: true }).click(); taps++
-  expect(taps).toBeLessThanOrEqual(3)
+  expect(taps).toBeLessThanOrEqual(2)
 
   await expect(page.getByText('✓ 林先生 3 位 → 105 已入座')).toBeVisible()
   let { bookings, tables } = await readState(page)
@@ -97,7 +96,6 @@ test('今日訂位卡：未配桌訂位「到了 · 選桌入座」→ 點桌 �
   await expect(card.getByRole('button', { name: /指派/ }).first()).toBeVisible()
   await card.getByRole('button', { name: '林先生 到了，選桌入座' }).click()
   await mapTable(page, '106').click()
-  await page.getByRole('button', { name: '確認入座', exact: true }).click()
 
   await expect(page.getByText('✓ 林先生 3 位 → 106 已入座')).toBeVisible()
   const { bookings, tables } = await readState(page)

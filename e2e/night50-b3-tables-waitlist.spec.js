@@ -62,8 +62,7 @@ test('D1 換桌（用餐中→另一張空桌）', async ({ page }) => {
   await shot(page, 'D1-1-drawer')
   await page.getByRole('button', { name: /換桌/ }).first().click(); step()
   await mapTable(page, 106).click(); step()
-  await shot(page, 'D1-2-pick')
-  await page.getByRole('button', { name: /確認改桌/ }).click(); step()
+  await shot(page, 'D1-2-pick')   // 沒有警示、一張坐得下 → 點桌即換（2026-11 不再按「確認改桌」），toast 帶復原
   await page.waitForTimeout(500)
   await shot(page, 'D1-3-done')
   const s = await readState(page)
@@ -86,9 +85,7 @@ test('D2 離席 → D3 清桌 → 復原', async ({ page }) => {
   await seed(page, { tables: mkTables([['105', dining('B-D2', 60)], '106']), bookings: [b] })
   await loginToOps(page)
   await mapTable(page, 105).click(); step()
-  await page.getByRole('button', { name: '客人已離席' }).click(); step()
-  await shot(page, 'D2-1-confirm')
-  await page.getByRole('button', { name: '已離席', exact: true }).click(); step()
+  await page.getByRole('button', { name: '客人已離席' }).click(); step()   // 2026-11 尖峰精簡：不再問確認，直接離席＋復原 toast
   await page.waitForTimeout(500)
   await shot(page, 'D2-2-toast')
   let s = await readState(page)
@@ -103,7 +100,6 @@ test('D2 離席 → D3 清桌 → 復原', async ({ page }) => {
   expect(s.bookings.find(x => x.id === 'B-D2').status).toBe('arrived')
   // 再離席一次，接 D3
   await page.getByRole('button', { name: '客人已離席' }).click()
-  await page.getByRole('button', { name: '已離席', exact: true }).click()
   await expect.poll(async () => tb(await readState(page), '105').status).toBe('cleaning')
   // D3：待清桌 → 清桌
   steps = 0

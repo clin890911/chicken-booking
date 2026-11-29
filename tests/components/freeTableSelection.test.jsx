@@ -64,7 +64,8 @@ for (const flow of ['planning','booking','waitlist']) describe(`${flow} 人工�
   it('單張 6 席不足、可移除與改選單張 8 席後確認', async () => {
     begin(flow); pick('D'); expect(confirm().disabled).toBe(true)
     pick('D'); expect(container.textContent).toContain('已選 0/8 席')
-    pick('A'); expect(confirm().disabled).toBe(false); await act(async () => confirm().click())
+    // 2026-11 尖峰精簡：現場（booking／waitlist）單選、坐得下、無警示 → 點 A 即執行，不再按橫幅確認；規劃頁照舊
+    pick('A'); if (flow === 'planning') { expect(confirm().disabled).toBe(false); await act(async () => confirm().click()) }
     const spy = flow === 'planning' ? harness.ctx.preassignBookingTable : flow === 'booking' ? harness.ctx.assignBookingToTable : harness.ctx.seatWaitlist
     expect(spy).toHaveBeenCalledWith(flow === 'waitlist' ? 'W1' : 'B1','A', ...(flow==='waitlist'?[{confirmedConflictTables:[]}]:[]))
   })
@@ -75,8 +76,7 @@ for (const flow of ['planning','booking','waitlist']) describe(`${flow} 人工�
     expect(container.textContent).not.toContain('已選 8/8 席')
   })
   it('小組仍可選單桌，跨樓層被擋', () => {
-    begin(flow,2); pick('B'); expect(confirm().disabled).toBe(false)
-    addMore(flow)
+    begin(flow,2); addMore(flow); pick('B'); expect(confirm().disabled).toBe(false)   // 現場先進併桌狀態（單選無警示會一點即成）
     pick('X'); expect(harness.toast.error).toHaveBeenCalledWith(expect.stringContaining('同一樓層'))
     expect(container.querySelector('[data-table="X"]').dataset.selected).toBe('false')
   })
@@ -84,7 +84,7 @@ for (const flow of ['planning','booking','waitlist']) describe(`${flow} 人工�
 
 it('現場多桌選擇保留預配警示確認，選桌改變後重新鎖確認', () => {
   harness.ctx.bookings.push({ id:'OTHER', name:'預配測試', date:booking.date, timeSlot:'12:30', guests:4, status:'confirmed', assignedTableId:'B' })
-  begin('booking'); pick('B'); click('＋再加一桌'); pick('C')
+  begin('booking'); click('＋再加一桌'); pick('B'); pick('C')
   expect(container.textContent).toContain('預配測試')
   expect(confirm().disabled).toBe(true)
   act(() => container.querySelector('input[type="checkbox"]').click())
@@ -93,7 +93,7 @@ it('現場多桌選擇保留預配警示確認，選桌改變後重新鎖確認'
 })
 
 it('確認前桌被佔用時不寫入', async () => {
-  begin('booking'); pick('B'); click('＋再加一桌'); pick('C'); harness.ctx.tables.find(t=>t.number==='B').status='dining'
+  begin('booking'); click('＋再加一桌'); pick('B'); pick('C'); harness.ctx.tables.find(t=>t.number==='B').status='dining'
   await act(async () => confirm().click())
   expect(harness.ctx.assignBookingTablesMulti).not.toHaveBeenCalled()
   expect(harness.toast.error).toHaveBeenCalledWith('所選桌已不可用，請重新選桌')
@@ -101,7 +101,7 @@ it('確認前桌被佔用時不寫入', async () => {
 
 it('現場團保桌仍需明確確認，取消不入座', () => {
   harness.ctx.groupReservations=[{id:'G1',date:booking.date,status:'confirmed',agencyName:'測試團',batches:[{id:'GB1',label:'第一梯',timeSlot:'12:00',tableNumbers:['B'],guests:4}]}]
-  begin('waitlist'); pick('B'); click('＋再加一桌'); pick('C')
+  begin('waitlist'); click('＋再加一桌'); pick('B'); pick('C')
   expect(container.textContent).toContain('測試團')
   expect(confirm().disabled).toBe(true)
   click('取消'); expect(harness.ctx.seatWaitlistMulti).not.toHaveBeenCalled()
@@ -109,7 +109,7 @@ it('現場團保桌仍需明確確認，取消不入座', () => {
 
 it('較早時段的訂位可人工多桌預配，不提前鎖桌', () => {
   booking.timeSlot='17:00'
-  begin('booking'); pick('B'); click('＋再加一桌'); pick('C'); act(()=>confirm().click())
+  begin('booking'); click('＋再加一桌'); pick('B'); pick('C'); act(()=>confirm().click())
   expect(harness.ctx.preassignBookingTables).toHaveBeenCalledWith('B1',['B','C'])
   expect(harness.ctx.assignBookingTablesMulti).not.toHaveBeenCalled()
 })
@@ -129,11 +129,11 @@ it('未到併桌改選：取消保留原配桌，重新選4+4後確認才替換'
   mount(<OperationsView pendingMove={{booking,seq:1}} />)
   expect(container.textContent).toContain('原配桌 D + A')
   expect(container.textContent).toContain('已選 0/8 席')
-  pick('B'); click('＋再加一桌'); pick('C'); click('取消')
+  click('＋再加一桌'); pick('B'); pick('C'); click('取消')
   expect(harness.ctx.replacePendingBookingTables).not.toHaveBeenCalled()
   expect(booking.assignedTableId).toBe('D')
   act(()=>root.render(<OperationsView pendingMove={{booking,seq:2}} />))
-  pick('B'); click('＋再加一桌'); pick('C'); click('確認改桌')
+  click('＋再加一桌'); pick('B'); pick('C'); click('確認改桌')
   expect(harness.ctx.replacePendingBookingTables).toHaveBeenCalledWith('B1',['B','C'])
 })
 
@@ -141,7 +141,7 @@ it('未到單桌可重選為多桌；service拒絕時原桌與選擇保持', () 
   booking.assignedTableId='A'
   harness.ctx.replacePendingBookingTables.mockReturnValue({ok:false,error:'所選桌已被占用'})
   mount(<OperationsView pendingMove={{booking,seq:1}} />)
-  pick('B'); click('＋再加一桌'); pick('C'); click('確認改桌')
+  click('＋再加一桌'); pick('B'); pick('C'); click('確認改桌')
   expect(harness.toast.error).toHaveBeenCalledWith('改桌失敗：所選桌已被占用')
   expect(booking.assignedTableId).toBe('A')
   expect(container.textContent).toContain('已選 8/8 席')
@@ -150,7 +150,7 @@ it('未到單桌可重選為多桌；service拒絕時原桌與選擇保持', () 
 it('改桌跨過餐前30分鐘門檻：先更新鎖桌文字，不直接儲存，再確認才替換', () => {
   booking.timeSlot='17:00';booking.assignedTableId='A'
   mount(<OperationsView pendingMove={{booking,seq:1}} />)
-  pick('B');click('＋再加一桌');pick('C');expect(container.textContent).toContain('預配 · 桌子先不鎖')
+  click('＋再加一桌');pick('B');pick('C');expect(container.textContent).toContain('預配 · 桌子先不鎖')
   vi.setSystemTime(new Date(2026,9,4,16,40));click('確認改桌')
   expect(harness.ctx.replacePendingBookingTables).not.toHaveBeenCalled()
   expect(container.textContent).toContain('指派即鎖桌')
@@ -203,7 +203,9 @@ it('現場指派：無單桌可容、併桌建議要擠一擠 → 橫幅標「�
 
 // === A2 點桌＝改選（Barry 2026-11-27 拍板）＋A1 左欄作業面板 ===
 describe('A2 點桌語意：單選改選、＋再加一桌才多選、大組自動多選', () => {
-  it('單選：點 A 再點 B → 只選 B；點已選的 B → 取消', () => {
+  it('單選：點 A 再點 B → 只選 B；點已選的 B → 取消（B、C 各有他筆預配警示，所以不會一點即成）', () => {
+    harness.ctx.bookings.push({ id:'OB', name:'預配乙', date:booking.date, timeSlot:'12:30', guests:2, status:'confirmed', assignedTableId:'B' },
+      { id:'OC', name:'預配丙', date:booking.date, timeSlot:'12:30', guests:2, status:'confirmed', assignedTableId:'C' })
     begin('booking', 3); pick('B')
     expect(container.querySelector('[data-table="B"]').dataset.selected).toBe('true')
     pick('C')
@@ -215,7 +217,7 @@ describe('A2 點桌語意：單選改選、＋再加一桌才多選、大組自�
     expect(container.textContent).toContain('已選 0/3 席 · 0 桌')
   })
   it('按「＋再加一桌（併桌）」後點 C → B + C；超過所需顯示黃字「一張就夠」但不擋確認', async () => {
-    begin('booking', 3); pick('B'); click('＋再加一桌'); pick('C')
+    begin('booking', 3); click('＋再加一桌'); pick('B'); pick('C')
     expect(container.querySelector('[data-table="B"]').dataset.selected).toBe('true')
     expect(container.querySelector('[data-table="C"]').dataset.selected).toBe('true')
     expect(container.querySelector('[data-testid="mode-excess"]').textContent).toContain('3 位用了 2 桌 8 席')
@@ -224,7 +226,7 @@ describe('A2 點桌語意：單選改選、＋再加一桌才多選、大組自�
     expect(harness.ctx.assignBookingTablesMulti).toHaveBeenCalledWith('B1', ['B', 'C'])
   })
   it('改回單桌：多選中再按一次切換 → 只留最後選的那張', () => {
-    begin('booking', 3); pick('B'); click('＋再加一桌'); pick('C')
+    begin('booking', 3); click('＋再加一桌'); pick('B'); pick('C')
     click('改回單桌')
     expect(container.querySelector('[data-table="B"]').dataset.selected).toBe('false')
     expect(container.querySelector('[data-table="C"]').dataset.selected).toBe('true')
@@ -245,5 +247,44 @@ describe('A2 點桌語意：單選改選、＋再加一桌才多選、大組自�
     const footer = panels[0].querySelector('footer')
     expect(footer.textContent).toContain('確認')
     expect(footer.textContent).toContain('取消')
+  })
+})
+
+
+// === 2026-11 尖峰精簡：現場選桌（assign-multi）一點即成的三條路徑 ===
+describe('點桌一點即成 vs 橫幅確認', () => {
+  it('一點即成：單選、人數已定、一張坐得下、無警示 → 點桌即指派，不必按確認', () => {
+    begin('booking', 3); pick('B')
+    expect(harness.ctx.assignBookingToTable).toHaveBeenCalledWith('B1', 'B')
+    expect(container.querySelector('[data-testid="mode-banner"]')).toBeNull()   // 選桌任務已結束
+  })
+  it('一點即成：候位入座同一條規則', () => {
+    begin('waitlist', 3); pick('B')
+    expect(harness.ctx.seatWaitlist).toHaveBeenCalledWith('W1', 'B', { confirmedConflictTables: [] })
+  })
+  it('★ 有他筆預配警示 → 維持橫幅確認：點桌只選、不寫入，勾選後才能確認', () => {
+    harness.ctx.bookings.push({ id:'OB', name:'預配乙', date:booking.date, timeSlot:'12:30', guests:2, status:'confirmed', assignedTableId:'B' })
+    begin('booking', 3); pick('B')
+    expect(harness.ctx.assignBookingToTable).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('預配乙')
+    expect(confirm().disabled).toBe(true)
+  })
+  it('★ 今日團保桌 → 維持橫幅確認', () => {
+    harness.ctx.groupReservations=[{id:'G1',date:booking.date,status:'confirmed',agencyName:'測試團',batches:[{id:'GB1',label:'第一梯',timeSlot:'12:00',tableNumbers:['B'],guests:4}]}]
+    begin('waitlist', 3); pick('B')
+    expect(harness.ctx.seatWaitlist).not.toHaveBeenCalled()
+    expect(confirm().disabled).toBe(true)
+  })
+  it('★ 席位不足（4 人桌擠一擠最多 5 位、要 6 位）→ 維持橫幅確認，不寫入', () => {
+    begin('booking', 6); pick('B')
+    expect(harness.ctx.assignBookingToTable).not.toHaveBeenCalled()
+    expect(container.textContent).toContain('已選 4/6 席')
+    expect(confirm().disabled).toBe(true)
+  })
+  it('★ 已按「＋再加一桌」併桌中 → 點桌只加選，不一點即成', () => {
+    begin('booking', 3); click('＋再加一桌'); pick('B')
+    expect(harness.ctx.assignBookingToTable).not.toHaveBeenCalled()
+    expect(harness.ctx.assignBookingTablesMulti).not.toHaveBeenCalled()
+    expect(confirm().disabled).toBe(false)
   })
 })

@@ -7,7 +7,8 @@ import { getNoshowCount, revokeNoshow } from '../../services/bookingService'
 import { bookingDayKind, todayStr } from '../../utils/timeSlots'
 import { diffMin, stageOf } from '../../utils/diningStage'
 import { formatBookingTables } from '../../utils/bookingTables'
-import { markNoshow, restoreFromNoshow, cancelWithUndo, releaseAfterCheckout } from '../../utils/bookingActions'
+import { markNoshow, restoreFromNoshow, cancelWithUndo } from '../../utils/bookingActions'
+import { toastCheckoutWithUndo, toastFinalizeWithUndo } from '../../utils/tableUndo'
 import { toastSeatedWithUndo, seatAfterArriveConfirm } from '../../utils/arriveSeat'
 import { seatedText, seatedTablesOf } from '../../utils/seatFeedback'
 
@@ -33,7 +34,7 @@ export const MOVE_COMBO_REASON = '已入座的併桌客人本輪不支援整組�
 //   onMove(booking)：今日待到或已入座、已有桌時「改桌」的跨頁導向（→ 現場頁 move 模式），由容器決定；沒給就不顯示改桌。
 export function useBookingActions(booking, { onAssign, onMove } = {}) {
   const {
-    tables, bookings, groupReservations, settings, seatBooking, undoSeatBooking, checkoutBooking, finalizeBooking, cancelBooking, undoCancelBooking,
+    tables, bookings, groupReservations, settings, seatBooking, undoSeatBooking, checkoutBooking, undoCheckoutBooking, finalizeBooking, cancelBooking, undoCancelBooking,
     setStatus, markBookingNoshow, undoMarkBookingNoshow, releaseCheckedOutTables, findReserveCandidates, clearBookingPreassign,
   } = useBooking()
   const toast = useToast()
@@ -125,26 +126,26 @@ export function useBookingActions(booking, { onAssign, onMove } = {}) {
     })
   }, [booking, onAssign, onMove, isCombo, seatBooking, undoSeatBooking, toast, confirm, bookings, groupReservations, tables, settings])
 
-  const checkout = useCallback(async () => {
-    const ok = await confirm(`${booking.name} 已離席？\n桌位將進入「等待清桌」狀態`,
-      { title: '客人已離席', confirmLabel: '已離席' })
-    if (!ok) return false
+  // 離席／直接釋出：不跳確認框（尖峰誤確認比誤按便宜）——按下立刻做，toast 帶 8 秒「復原」。
+  // 復原與桌況抽屜同一套（tableUndo.toastCheckoutWithUndo／toastFinalizeWithUndo → undoCheckoutBooking）：
+  // booking 與桌一起倒回用餐中，桌被下一組坐走就安全失敗、不搶。
+  // 回傳 true／false 給詳情頁決定要不要關（動作成功＝true）。
+  const checkout = useCallback(() => {
     const r = checkoutBooking(booking.id)
     if (!r.ok) { toast.error(r.error); return false }
-    toast.action(`${booking.name} 已離席（用餐 ${minutes} 分）`,
-      { label: '一鍵釋出', onClick: () => releaseAfterCheckout(booking, { releaseCheckedOutTables, toast }) })
+    toastCheckoutWithUndo(r, { message: `${booking.name} 已離席（用餐 ${minutes} 分）· 桌位待清桌`, name: booking.name, undoCheckoutBooking, toast })
     return true
-  }, [booking, confirm, checkoutBooking, releaseCheckedOutTables, minutes, toast])
+  }, [booking, checkoutBooking, undoCheckoutBooking, minutes, toast])
 
-  const finalize = useCallback(async () => {
-    const ok = await confirm(`${booking.name} 已離席且桌面已清理？\n桌位將立即可給下一組使用`,
-      { title: '一鍵釋出桌位', confirmLabel: '已離席+清桌' })
-    if (!ok) return false
+  const finalize = useCallback(() => {
     const r = finalizeBooking(booking.id)
     if (!r.ok) { toast.error(r.error); return false }
-    toast.success(`${booking.name} 已離席 · ${formatBookingTables(booking)} 已釋出（用餐 ${minutes} 分）`)
+    toastFinalizeWithUndo(r, {
+      message: `${booking.name} 已離席 · ${formatBookingTables(booking)} 已釋出（用餐 ${minutes} 分）`,
+      name: booking.name, undoCheckoutBooking, toast,
+    })
     return true
-  }, [booking, confirm, finalizeBooking, minutes, toast])
+  }, [booking, finalizeBooking, undoCheckoutBooking, minutes, toast])
 
   const cancel = useCallback(async () => {
     const ok = await confirm(`取消 ${booking.name} ${booking.timeSlot} 的訂位？`,

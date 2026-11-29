@@ -181,10 +181,10 @@ describe('S3 clearGroupTable（逐桌清桌收斂）', () => {
   it('seatNextBatchOnTable：接走前梯最後一張桌 → 前梯落 releasedAt；不是最後一張 → 不落', () => {
     const { g, b1, b2 } = twoBatchGroup()
     seating.checkoutGroupTable('101')
-    expect(seating.seatNextBatchOnTable('101', g.id, b2)).toEqual({ ok: true, prevBatchReleased: false })
+    expect(seating.seatNextBatchOnTable('101', g.id, b2)).toMatchObject({ ok: true, prevBatchReleased: false })
     expect(batchOf(g.id, b1).releasedAt).toBeNull()  // 102 第一梯還在吃
     seating.checkoutGroupTable('102')
-    expect(seating.seatNextBatchOnTable('102', g.id, b2)).toEqual({ ok: true, prevBatchReleased: true })
+    expect(seating.seatNextBatchOnTable('102', g.id, b2)).toMatchObject({ ok: true, prevBatchReleased: true })
     expect(batchOf(g.id, b1).releasedAt).toBeTruthy()
     expect(groupService.getById(g.id).status).toBe('arrived') // 第二梯還在用餐
   })
@@ -478,7 +478,7 @@ describe('審查回饋：整梯入座不可蓋掉同團別梯仍在用餐的桌'
     seating.checkoutGroupTable('101')
     const gb = groupService.create({ date: TODAY, agencyName: 'B', counts: { total: 6 },
       batches: [{ label: '第一梯', timeSlot: '14:00', tableNumbers: ['101'], guests: 6 }] })
-    expect(seating.seatNextBatchOnTable('101', gb.id, gb.batches[0].id)).toEqual({ ok: true, prevBatchReleased: true })
+    expect(seating.seatNextBatchOnTable('101', gb.id, gb.batches[0].id)).toMatchObject({ ok: true, prevBatchReleased: true })
     expect(batchOf(ga.id, ba).releasedAt).toBeTruthy()
   })
 })
