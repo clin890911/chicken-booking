@@ -14,7 +14,7 @@ import { findFirstAvailableDate, hasRoomFor, todayUnavailableReason } from '../u
 import { readAttribution } from '../utils/adAttribution'
 import { onlineLeadLabel } from '../utils/guestPolicy'
 import { trackEvent } from '../services/analytics'
-import { bookingParams, classifyBookingError } from '../utils/analyticsSanitize'
+import { bookingParams, classifyBookingError, taipeiHour } from '../utils/analyticsSanitize'
 
 const NOTE_OPTIONS = [
   { key: 'pet', label: '攜帶寵物' },
@@ -102,7 +102,7 @@ export default function BookingPage() {
     const key = `${data.date}|${data.guests}`
     if (hasRoom || noAvailabilityLogged.current.has(key)) return
     noAvailabilityLogged.current.add(key)
-    trackEvent('booking_no_availability', bookingParams({ guests: data.guests, date: data.date }, todayStr()))
+    trackEvent('booking_no_availability', { ...bookingParams({ guests: data.guests, date: data.date }, todayStr()), hour: taipeiHour() })
   }, [slotsLoading, slotsError, serverSlots, data.guests, data.date])
 
   // 開頁預設是今天，但線上須提前 2 小時，傍晚過後今天的時段全部截止——客人第一眼不該看到「沒有可訂時段」。
@@ -129,7 +129,7 @@ export default function BookingPage() {
       if (!found || userTouched.current) return
       setData(d => ({ ...d, date: found.date, timeSlot: '' }))
       setAutoJumpNotice({ reason, date: found.date, daysAhead: found.daysAhead })
-      trackEvent('booking_auto_next_date', { reason, party_size: data.guests, days_skipped: found.daysAhead })
+      trackEvent('booking_auto_next_date', { reason, party_size: data.guests, days_skipped: found.daysAhead, hour: taipeiHour() })
     }).catch(() => { autoJump.current = 'done' }).finally(() => setAutoJumping(false))
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slotsLoading, slotsError, serverSlots, data.date, data.guests])

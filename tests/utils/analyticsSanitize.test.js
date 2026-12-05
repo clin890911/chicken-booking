@@ -1,7 +1,7 @@
 import { describe, it, expect } from 'vitest'
 import {
   isTrackedPath, sanitizePath, sanitizeSearch, sanitizeLocation, sanitizeReferrer,
-  bookingParams, classifyBookingError, daysAhead,
+  bookingParams, classifyBookingError, daysAhead, taipeiHour,
 } from '../../src/utils/analyticsSanitize'
 
 // GA4 清洗：送進 Google 的網址與參數不可帶 manageToken、bookingId、姓名電話。
@@ -89,5 +89,13 @@ describe('classifyBookingError', () => {
     expect(classifyBookingError(e(400, '此時段已關閉訂位，請改選其他時段'))).toBe('slot_closed')
     expect(classifyBookingError(e(503))).toBe('server')
     expect(classifyBookingError(e(undefined, 'Failed to fetch'))).toBe('network')
+  })
+})
+
+describe('taipeiHour', () => {
+  it('一律換算成台北時間整點，不受裝置時區影響', () => {
+    expect(taipeiHour(new Date('2026-12-05T10:15:00Z'))).toBe(18)
+    expect(taipeiHour(new Date('2026-12-05T16:00:00Z'))).toBe(0)
+    expect(taipeiHour(new Date('2026-12-05T15:59:00Z'))).toBe(23)
   })
 })

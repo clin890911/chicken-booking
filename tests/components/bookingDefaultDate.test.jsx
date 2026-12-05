@@ -53,6 +53,7 @@ describe('訂位頁開頁預設日期', () => {
     expect(el.textContent).not.toContain('這天目前沒有可訂時段')
     expect(el.querySelectorAll('button[aria-label$="抵達，可訂位"], button[aria-label$="抵達，少量名額"]').length).toBeGreaterThan(0)
     expect(noAvailabilityEvents()).toHaveLength(0)
+    expect(mocks.track).toHaveBeenCalledWith('booking_auto_next_date', { reason: 'cutoff', party_size: 2, days_skipped: 1, hour: 18 })
   })
 
   it('中午開頁、今天還有位 → 留在今天，不往後查', async () => {
@@ -73,7 +74,7 @@ describe('訂位頁開頁預設日期', () => {
     expect(el.textContent).toContain('今日線上訂位已截止（需提前 2 小時），明天起可訂')
     expect(el.textContent).toMatch(/049-?275-?3377/)
     expect(noAvailabilityEvents()).toHaveLength(1)
-    expect(noAvailabilityEvents()[0][1]).toMatchObject({ party_size: 2, days_ahead: 0 })
+    expect(noAvailabilityEvents()[0][1]).toMatchObject({ party_size: 2, days_ahead: 0, hour: 18 })
   })
 
   it('載入時的預設組合不送 booking_no_availability；客人改人數後才送', async () => {
