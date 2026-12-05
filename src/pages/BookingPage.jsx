@@ -218,6 +218,8 @@ export default function BookingPage() {
   const setGuests = next => {
     if (inFlight.current || isUncertainDraft(draftRef.current)) return
     userTouched.current = true
+    // 自動跳日是用原本人數找的；人數一改，那個「最近可訂日」就不一定坐得下，提示撤掉。
+    setAutoJumpNotice(null)
     updateData(d => ({ ...d, guests: Math.max(1, Math.min(12, next)), timeSlot: '' }))
   }
   const setDate = date => {

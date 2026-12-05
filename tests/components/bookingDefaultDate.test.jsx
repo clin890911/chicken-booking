@@ -79,6 +79,18 @@ describe('訂位頁開頁預設日期', () => {
     expect(el.textContent).toContain('今日線上訂位已截止（需提前 2 小時），12/7 (一) 起可訂')
   })
 
+  it('自動跳日後客人改人數 → 撤掉沿用舊人數的「最近可訂日」提示', async () => {
+    vi.setSystemTime(new Date(`${TODAY}T18:10:00`))
+    mocks.available.mockImplementation(evening)
+    await mount()
+    expect(el.textContent).toContain('已為您改選最近可訂日')
+    await click(el.querySelector('button[aria-label="增加人數"]'))
+    expect(el.textContent).not.toContain('已為您改選最近可訂日')
+    await click(dayCell(TODAY))
+    expect(el.textContent).toContain('今日線上訂位已截止（需提前 2 小時），請改選其他日期')
+    expect(el.textContent).not.toContain('明天起可訂')
+  })
+
   it('中午開頁、今天還有位 → 留在今天，不往後查', async () => {
     vi.setSystemTime(new Date(`${TODAY}T11:30:00`))
     mocks.available.mockImplementation(() => Promise.resolve({ ok: true, slots: open() }))
