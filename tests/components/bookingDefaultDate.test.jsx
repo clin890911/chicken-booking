@@ -56,6 +56,29 @@ describe('訂位頁開頁預設日期', () => {
     expect(mocks.track).toHaveBeenCalledWith('booking_auto_next_date', { reason: 'cutoff', party_size: 2, days_skipped: 1, hour: 18 })
   })
 
+  it('19:00 後開頁（後端把今天的時段濾光、回空陣列）→ 仍說「已截止」並跳到明天', async () => {
+    vi.setSystemTime(new Date(`${TODAY}T20:15:00`))
+    mocks.available.mockImplementation(date => Promise.resolve({ ok: true, slots: date <= TODAY ? [] : open(), settings: { closeTime: '19:00' } }))
+    await mount()
+    expect(selectedDay()).toMatch(/^12\/6 /)
+    expect(el.textContent).toContain('今日線上訂位已截止（需提前 2 小時），明天起可訂')
+    expect(el.textContent).not.toContain('今天已沒有可線上預訂的時段')
+    await click(dayCell(TODAY))
+    expect(el.textContent).toContain('今日線上訂位已截止（需提前 2 小時），明天起可訂')
+    expect(el.textContent).not.toContain('這天目前沒有可訂時段')
+  })
+
+  it('明天公休、後天才有位 → 文案寫實際可訂的日子，不寫死「明天」', async () => {
+    vi.setSystemTime(new Date(`${TODAY}T18:10:00`))
+    mocks.available.mockImplementation(date => date === TOMORROW ? Promise.resolve({ ok: true, slots: closed() }) : evening(date))
+    await mount()
+    expect(selectedDay()).toMatch(/^12\/7 /)
+    expect(el.textContent).toContain('今日線上訂位已截止（需提前 2 小時），12/7 (一) 起可訂')
+    expect(el.textContent).not.toContain('明天起可訂')
+    await click(dayCell(TODAY))
+    expect(el.textContent).toContain('今日線上訂位已截止（需提前 2 小時），12/7 (一) 起可訂')
+  })
+
   it('中午開頁、今天還有位 → 留在今天，不往後查', async () => {
     vi.setSystemTime(new Date(`${TODAY}T11:30:00`))
     mocks.available.mockImplementation(() => Promise.resolve({ ok: true, slots: open() }))
@@ -109,7 +132,10 @@ describe('訂位頁開頁預設日期', () => {
       : evening(date))
     await mount()
     await click(dayCell('2026-12-09'))
+    // 客人點的那天載完就顯示時段，不必等背景找日結束
+    expect(el.querySelectorAll('button[aria-label$="抵達，可訂位"], button[aria-label$="抵達，少量名額"]').length).toBeGreaterThan(0)
     await act(async () => { releaseTomorrow(); await flush(); await flush() })
+    expect(requestedDates().filter(d => d > TOMORROW && d !== '2026-12-09')).toEqual([])
     expect(selectedDay()).toMatch(/^12\/9 /)
     expect(el.textContent).not.toContain('已為您改選最近可訂日')
   })

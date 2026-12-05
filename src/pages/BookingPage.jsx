@@ -115,7 +115,7 @@ export default function BookingPage() {
       return
     }
     autoJump.current = 'running'
-    const reason = todayUnavailableReason(serverSlots)
+    const reason = todayUnavailableReason(serverSlots, { closeTime: settings.closeTime })
     setAutoJumping(true)
     findFirstAvailableDate({
       fromDate: today,
@@ -123,6 +123,7 @@ export default function BookingPage() {
       fetchAvailability: guestGetAvailability,
       maxAhead: settings.maxDaysAhead || 30,
       lastDate: dates[dates.length - 1]?.value,
+      shouldStop: () => userTouched.current, // 客人自己動了就不再往後查
     }).then(found => {
       autoJump.current = 'done'
       // 搜尋途中客人自己點了別的日期／人數 → 尊重客人，不覆蓋。
@@ -371,8 +372,10 @@ export default function BookingPage() {
               value={data.timeSlot}
               guests={data.guests}
               settings={settings}
-              loading={slotsLoading || autoJumping}
-              todayCutoff={data.date === todayStr() && todayUnavailableReason(serverSlots) === 'cutoff'}
+              // 自動找日期間先轉圈，免得閃一下「沒有時段」；客人一動就只看他選的那天載入狀態。
+              loading={slotsLoading || (autoJumping && !userTouched.current)}
+              todayCutoff={data.date === todayStr() && todayUnavailableReason(serverSlots, { closeTime: settings.closeTime }) === 'cutoff'}
+              nextOpenText={autoJumpNotice ? nextOpenText(autoJumpNotice) : ''}
               phone={storePhone}
               error={slotsError}
               onChange={(time) => set('timeSlot', time)}
@@ -695,14 +698,16 @@ function CalendarPicker({ dates, value, onChange }) {
   )
 }
 
+function nextOpenText(notice) { return notice.daysAhead === 1 ? '明天起可訂' : `${dayLabel(notice.date)} 起可訂` }
+
 function telHref(phone) { return `tel:${String(phone).replace(/[^\d+]/g, '')}` }
 
 // 自動改選日期後的說明：今天為什麼不能訂、已經幫你選了哪天、今天想來怎麼辦。
 function AutoJumpNotice({ notice, phone }) {
   const when = notice.daysAhead === 1 ? `明天 ${dayLabel(notice.date)}` : dayLabel(notice.date)
   const headline = notice.reason === 'cutoff'
-    ? `今日線上訂位已截止（需提前 ${onlineLeadLabel()}），${notice.daysAhead === 1 ? '明天起可訂' : `${dayLabel(notice.date)} 起可訂`}`
-    : notice.reason === 'full' ? '今天線上名額已滿' : '今天沒有開放線上訂位'
+    ? `今日線上訂位已截止（需提前 ${onlineLeadLabel()}），${nextOpenText(notice)}`
+    : '今天已沒有可線上預訂的時段'
   return (
     <div role="status" className="surface border border-chicken-yellow/50 bg-chicken-yellow/10 p-4 text-sm text-chicken-brown">
       <p className="font-black">{headline}</p>
@@ -714,7 +719,7 @@ function AutoJumpNotice({ notice, phone }) {
   )
 }
 
-function TimeGrid({ groupedSlots, value, guests, settings, loading, error, todayCutoff, phone, onChange, onFindNext, findingNext, findNextMsg }) {
+function TimeGrid({ groupedSlots, value, guests, settings, loading, error, todayCutoff, nextOpenText, phone, onChange, onFindNext, findingNext, findNextMsg }) {
   const total = groupedSlots.午餐.length + groupedSlots.晚餐.length
 
   return (
@@ -733,7 +738,7 @@ function TimeGrid({ groupedSlots, value, guests, settings, loading, error, today
           <CalendarX size={32} strokeWidth={1.8} aria-hidden="true" className="mx-auto mb-2 text-chicken-brown/60" />
           {todayCutoff ? (
             <>
-              <p className="font-bold text-chicken-brown">今日線上訂位已截止（需提前 {onlineLeadLabel()}），明天起可訂</p>
+              <p className="font-bold text-chicken-brown">今日線上訂位已截止（需提前 {onlineLeadLabel()}）{nextOpenText ? `，${nextOpenText}` : '，請改選其他日期'}</p>
               <p className="mt-1 text-sm text-chicken-brown/60">
                 今天想來店，請來電 <a href={telHref(phone)} className="font-black text-chicken-red underline">{phone}</a> 詢問現場座位。
               </p>
