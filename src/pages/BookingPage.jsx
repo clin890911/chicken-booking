@@ -9,7 +9,8 @@ import { guestGetAvailability, guestCreateBooking } from '../services/cloudDataS
 import { addDays, dayLabel, formatDate, todayStr } from '../utils/timeSlots'
 import { bookingOccupancyLabel } from '../utils/capacity'
 import { isValidTwPhone } from '../utils/validation'
-import { loadGuestDraft, saveGuestDraft, clearGuestDraft, prepareGuestDraft, isUncertainDraft } from '../utils/guestDraft'
+import { loadGuestDraft, saveGuestDraft, clearGuestDraft, prepareGuestDraft, isUncertainDraft, freshenGuestDraft } from '../utils/guestDraft'
+import { findFirstAvailableDate, hasRoomFor, todayUnavailableReason } from '../utils/guestAvailability'
 import { readAttribution } from '../utils/adAttribution'
 import { onlineLeadLabel } from '../utils/guestPolicy'
 import { trackEvent } from '../services/analytics'
@@ -22,6 +23,7 @@ const NOTE_OPTIONS = [
 ]
 
 const QUICK_GUESTS = [2, 4, 6, 8]
+const STORE_PHONE_FALLBACK = '049-275-3377'
 const WEEKDAYS = ['日', '一', '二', '三', '四', '五', '六']
 
 export default function BookingPage() {
@@ -29,7 +31,8 @@ export default function BookingPage() {
   // 客人端不再依賴 useBooking 的全量資料（已不同步），settings 僅作為初始顯示預設。
   const { settings: localSettings } = useBooking()
 
-  const restored = useRef(loadGuestDraft())
+  const restored = useRef(undefined)
+  if (restored.current === undefined) restored.current = freshenGuestDraft(loadGuestDraft(), todayStr())
   const draftRef = useRef(restored.current)
   const inFlight = useRef(false)
   const [uncertain, setUncertain] = useState(isUncertainDraft(restored.current))
@@ -44,6 +47,13 @@ export default function BookingPage() {
   }))
   const [busy, setBusy] = useState(false)
   const [error, setError] = useState({})
+  // 客人這次開頁後有沒有「自己」改過日期或人數。載入時的預設組合（今天＋2 人）不算需求，
+  // 不送 booking_no_availability，也只有還沒動過時才會自動幫他跳到最近有位的日子。
+  const userTouched = useRef(false)
+  // 開頁停在今天、今天又訂不到 → 自動改選最近有位的日子（只做一次）。
+  const autoJump = useRef(!isUncertainDraft(restored.current) && data.date === todayStr() ? 'pending' : 'off')
+  const [autoJumping, setAutoJumping] = useState(false)
+  const [autoJumpNotice, setAutoJumpNotice] = useState(null) // { reason, date, daysAhead }
 
   // 可訂時段與公開店家設定，全部由後端 guestGetAvailability 提供（不含任何顧客個資）。
   const [settings, setSettings] = useState(localSettings)
@@ -84,15 +94,45 @@ export default function BookingPage() {
   }, [data.date])
 
   // GA4：這一天、這個人數完全沒有可訂時段＝客人想來但訂不到（需求流失訊號）。同一組合只記一次。
+  // 只在客人自己改過日期或人數之後才記；載入時的預設組合不記，數字才代表真實需求流失。
   const noAvailabilityLogged = useRef(new Set())
   useEffect(() => {
-    if (slotsLoading || slotsError) return
-    const hasRoom = serverSlots.some(s => s && !s.closed && Number(s.remaining) >= data.guests)
+    if (slotsLoading || slotsError || !userTouched.current) return
+    const hasRoom = hasRoomFor(serverSlots, data.guests)
     const key = `${data.date}|${data.guests}`
     if (hasRoom || noAvailabilityLogged.current.has(key)) return
     noAvailabilityLogged.current.add(key)
     trackEvent('booking_no_availability', bookingParams({ guests: data.guests, date: data.date }, todayStr()))
   }, [slotsLoading, slotsError, serverSlots, data.guests, data.date])
+
+  // 開頁預設是今天，但線上須提前 2 小時，傍晚過後今天的時段全部截止——客人第一眼不該看到「沒有可訂時段」。
+  // 今天訂不到、客人也還沒動過 → 往後找最近一個有位的日子直接選好，並說明今天為何不能訂。
+  useEffect(() => {
+    if (autoJump.current !== 'pending' || slotsLoading) return
+    const today = todayStr()
+    if (userTouched.current || slotsError || data.date !== today || hasRoomFor(serverSlots, data.guests)) {
+      autoJump.current = 'off'
+      return
+    }
+    autoJump.current = 'running'
+    const reason = todayUnavailableReason(serverSlots)
+    setAutoJumping(true)
+    findFirstAvailableDate({
+      fromDate: today,
+      guests: data.guests,
+      fetchAvailability: guestGetAvailability,
+      maxAhead: settings.maxDaysAhead || 30,
+      lastDate: dates[dates.length - 1]?.value,
+    }).then(found => {
+      autoJump.current = 'done'
+      // 搜尋途中客人自己點了別的日期／人數 → 尊重客人，不覆蓋。
+      if (!found || userTouched.current) return
+      setData(d => ({ ...d, date: found.date, timeSlot: '' }))
+      setAutoJumpNotice({ reason, date: found.date, daysAhead: found.daysAhead })
+      trackEvent('booking_auto_next_date', { reason, party_size: data.guests, days_skipped: found.daysAhead })
+    }).catch(() => { autoJump.current = 'done' }).finally(() => setAutoJumping(false))
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [slotsLoading, slotsError, serverSlots, data.date, data.guests])
 
   // 「找最近可訂日」：當天沒有符合人數的時段時，往後逐日查詢，找到第一個有空位的日期就跳過去，
   // 避免客人一天一天手動點。最多掃描到可預訂範圍上限為止。
@@ -102,20 +142,16 @@ export default function BookingPage() {
     setFindingNext(true)
     setFindNextMsg('')
     try {
-      const lastDate = dates[dates.length - 1]?.value
-      const start = new Date(data.date + 'T00:00:00')
-      const maxAhead = settings.maxDaysAhead || 30
-      for (let i = 1; i <= maxAhead; i++) {
-        const d = formatDate(addDays(start, i))
-        if (lastDate && d > lastDate) break // 超出可預訂範圍
-        try {
-          const res = await guestGetAvailability(d)
-          const hasRoom = (res.slots || []).some(s => Number(s.remaining) >= data.guests)
-          if (hasRoom) {
-            trackEvent('booking_find_next', { found: 'yes', party_size: data.guests, days_skipped: i })
-            setDate(d); window.scrollTo({ top: 0, behavior: 'smooth' }); return
-          }
-        } catch { /* 這天查詢失敗就略過，繼續往後找 */ }
+      const found = await findFirstAvailableDate({
+        fromDate: data.date,
+        guests: data.guests,
+        fetchAvailability: guestGetAvailability,
+        maxAhead: settings.maxDaysAhead || 30,
+        lastDate: dates[dates.length - 1]?.value, // 超出可預訂範圍就停
+      })
+      if (found) {
+        trackEvent('booking_find_next', { found: 'yes', party_size: data.guests, days_skipped: found.daysAhead })
+        setDate(found.date); window.scrollTo({ top: 0, behavior: 'smooth' }); return
       }
       trackEvent('booking_find_next', { found: 'no', party_size: data.guests })
       setFindNextMsg('接下來的可預訂日期都沒有符合人數的時段，請來電由專人協助安排。')
@@ -161,6 +197,7 @@ export default function BookingPage() {
   }, [slots])
 
   const selectedReady = data.guests > 0 && data.date && data.timeSlot
+  const storePhone = settings.storePhone || STORE_PHONE_FALLBACK
   const canSubmit = data.name.trim() && isValidTwPhone(data.phone)
 
   const updateData = updater => {
@@ -177,8 +214,16 @@ export default function BookingPage() {
     if (key === 'timeSlot' && value) trackEvent('booking_select_slot', bookingParams({ ...data, timeSlot: value }, todayStr()))
     if (key === 'timeSlot' && value) setError(current => current.slotRejection ? { ...current, submit: undefined, slotRejection: false } : current)
   }
-  const setGuests = next => updateData(d => ({ ...d, guests: Math.max(1, Math.min(12, next)), timeSlot: '' }))
-  const setDate = date => updateData(d => ({ ...d, date, timeSlot: '' }))
+  const setGuests = next => {
+    if (inFlight.current || isUncertainDraft(draftRef.current)) return
+    userTouched.current = true
+    updateData(d => ({ ...d, guests: Math.max(1, Math.min(12, next)), timeSlot: '' }))
+  }
+  const setDate = date => {
+    if (inFlight.current || isUncertainDraft(draftRef.current)) return
+    userTouched.current = true
+    updateData(d => ({ ...d, date, timeSlot: '' }))
+  }
   const toggleNote = key => updateData(d => ({ ...d, notes: { ...d.notes, [key]: !d.notes[key] } }))
   const editSelection = () => { if (!inFlight.current && !isUncertainDraft(draftRef.current)) setStep('availability') }
 
@@ -318,12 +363,17 @@ export default function BookingPage() {
                 {error.submit}
               </div>
             )}
+            {autoJumpNotice && data.date === autoJumpNotice.date && (
+              <AutoJumpNotice notice={autoJumpNotice} phone={storePhone} />
+            )}
             <TimeGrid
               groupedSlots={groupedSlots}
               value={data.timeSlot}
               guests={data.guests}
               settings={settings}
-              loading={slotsLoading}
+              loading={slotsLoading || autoJumping}
+              todayCutoff={data.date === todayStr() && todayUnavailableReason(serverSlots) === 'cutoff'}
+              phone={storePhone}
               error={slotsError}
               onChange={(time) => set('timeSlot', time)}
               onFindNext={findNextAvailable}
@@ -645,7 +695,26 @@ function CalendarPicker({ dates, value, onChange }) {
   )
 }
 
-function TimeGrid({ groupedSlots, value, guests, settings, loading, error, onChange, onFindNext, findingNext, findNextMsg }) {
+function telHref(phone) { return `tel:${String(phone).replace(/[^\d+]/g, '')}` }
+
+// 自動改選日期後的說明：今天為什麼不能訂、已經幫你選了哪天、今天想來怎麼辦。
+function AutoJumpNotice({ notice, phone }) {
+  const when = notice.daysAhead === 1 ? `明天 ${dayLabel(notice.date)}` : dayLabel(notice.date)
+  const headline = notice.reason === 'cutoff'
+    ? `今日線上訂位已截止（需提前 ${onlineLeadLabel()}），${notice.daysAhead === 1 ? '明天起可訂' : `${dayLabel(notice.date)} 起可訂`}`
+    : notice.reason === 'full' ? '今天線上名額已滿' : '今天沒有開放線上訂位'
+  return (
+    <div role="status" className="surface border border-chicken-yellow/50 bg-chicken-yellow/10 p-4 text-sm text-chicken-brown">
+      <p className="font-black">{headline}</p>
+      <p className="mt-1 text-chicken-brown/70">
+        已為您改選最近可訂日：<span className="font-black text-chicken-red">{when}</span>。今天想來店，請來電{' '}
+        <a href={telHref(phone)} className="font-black text-chicken-red underline">{phone}</a> 詢問現場座位。
+      </p>
+    </div>
+  )
+}
+
+function TimeGrid({ groupedSlots, value, guests, settings, loading, error, todayCutoff, phone, onChange, onFindNext, findingNext, findNextMsg }) {
   const total = groupedSlots.午餐.length + groupedSlots.晚餐.length
 
   return (
@@ -662,8 +731,19 @@ function TimeGrid({ groupedSlots, value, guests, settings, loading, error, onCha
       ) : total === 0 ? (
         <div className="empty-panel mt-4">
           <CalendarX size={32} strokeWidth={1.8} aria-hidden="true" className="mx-auto mb-2 text-chicken-brown/60" />
-          <p className="font-bold text-chicken-brown">這天目前沒有可訂時段</p>
-          <p className="mt-1 text-sm text-chicken-brown/60">可以讓系統幫你找最近一個還有空位的日期。</p>
+          {todayCutoff ? (
+            <>
+              <p className="font-bold text-chicken-brown">今日線上訂位已截止（需提前 {onlineLeadLabel()}），明天起可訂</p>
+              <p className="mt-1 text-sm text-chicken-brown/60">
+                今天想來店，請來電 <a href={telHref(phone)} className="font-black text-chicken-red underline">{phone}</a> 詢問現場座位。
+              </p>
+            </>
+          ) : (
+            <>
+              <p className="font-bold text-chicken-brown">這天目前沒有可訂時段</p>
+              <p className="mt-1 text-sm text-chicken-brown/60">可以讓系統幫你找最近一個還有空位的日期。</p>
+            </>
+          )}
           <button
             type="button"
             onClick={onFindNext}

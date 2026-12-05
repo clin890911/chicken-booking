@@ -1,5 +1,5 @@
 import { beforeEach, describe, it, expect, vi } from 'vitest'
-import { canonicalGuestPayload, prepareGuestDraft, loadGuestDraft, saveGuestDraft, clearGuestDraft } from '../../src/utils/guestDraft'
+import { canonicalGuestPayload, prepareGuestDraft, loadGuestDraft, saveGuestDraft, clearGuestDraft, freshenGuestDraft } from '../../src/utils/guestDraft'
 const data = { name: ' 訪客 ', phone: '0912-345-678', guests: '2', date: '2026-10-06', timeSlot: '11:00', notes: { pet: true, text: ' 靠窗 ' } }
 beforeEach(() => sessionStorage.clear())
 describe('guest submission recovery capability', () => {
@@ -38,5 +38,24 @@ describe('guest submission recovery capability', () => {
   it('canonical equality covers all meaningful notes and excludes short-lived identity', () => {
     expect(canonicalGuestPayload({ ...data, notes: { ...data.notes, text: '靠窗' } })).toEqual(canonicalGuestPayload(data))
     expect(canonicalGuestPayload({ ...data, notes: { text: '靠窗', pet: false } })).not.toEqual(canonicalGuestPayload(data))
+  })
+})
+
+describe('freshenGuestDraft：草稿日期過期', () => {
+  const today = '2026-12-05'
+  it('編輯中草稿日期早於今天 → 改成今天、清掉時段，其餘保留', () => {
+    const draft = prepareGuestDraft({ ...data, date: '2026-11-28' }, null, 'editing')
+    const fresh = freshenGuestDraft(draft, today)
+    expect(fresh.payload).toEqual({ ...draft.payload, date: today, timeSlot: '' })
+    expect(fresh.submissionKey).toBe(draft.submissionKey)
+  })
+  it('今天或以後的日期原樣保留', () => {
+    const draft = prepareGuestDraft({ ...data, date: today }, null, 'editing')
+    expect(freshenGuestDraft(draft, today)).toBe(draft)
+  })
+  it('送出結果未確認的草稿（pending/unknown）不動，才能取回原訂位', () => {
+    const draft = prepareGuestDraft({ ...data, date: '2026-11-28' }, null, 'pending')
+    expect(freshenGuestDraft(draft, today)).toBe(draft)
+    expect(freshenGuestDraft(null, today)).toBeNull()
   })
 })
