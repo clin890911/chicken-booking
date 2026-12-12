@@ -2,18 +2,19 @@
 // 用隨機 id 當主鍵（旅行社可能換電話、共用市話、無電話，故不用 phone 當鍵）。
 // schema: { id, name, phone, contactName, lineId, note, blacklisted, archived, createdAt, updatedAt }
 // 後端：localStorage（v1）+ 差異同步到 Firestore（cloudDataService 已註冊此集合）
+import * as localStore from './localStore'
 const STORAGE_KEY = 'chicken_agencies_v1'
 
 function read() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    return JSON.parse(localStore.getItem(STORAGE_KEY) || '[]')
   } catch {
     return []
   }
 }
 
 function write(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(list))
 }
 
 function uid() {

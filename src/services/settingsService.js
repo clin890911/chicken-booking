@@ -1,4 +1,5 @@
 import { FIXTURES, DEFAULT_ZONES, DEFAULT_BACKGROUND_IMAGES } from '../data/tables'
+import * as localStore from './localStore'
 
 const STORAGE_KEY = 'chicken_settings_v1'
 
@@ -204,7 +205,7 @@ function withDefaults(value = {}) {
 
 export function getSettings() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStore.getItem(STORAGE_KEY)
     if (!raw) return withDefaults()
     return withDefaults(JSON.parse(raw))
   } catch {
@@ -214,6 +215,6 @@ export function getSettings() {
 
 export function saveSettings(patch) {
   const next = withDefaults({ ...getSettings(), ...patch })
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(next))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(next))
   return next
 }

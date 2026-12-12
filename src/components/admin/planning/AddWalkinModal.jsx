@@ -86,6 +86,12 @@ export default function AddWalkinModal({ open, onClose, date, onCreated }) {
       onCreated?.(b)
       reset()
       onClose?.()
+    } catch (err) {
+      // 建立失敗不可靜默（async handler 丟出的錯誤只會變成 unhandled rejection：沒 toast、彈窗不動，
+      // 店員只看到「按了沒反應」）。顯示真正原因，表單保留讓店員重試。
+      // eslint-disable-next-line no-console
+      console.error('[AddWalkinModal] 新增散客失敗', err)
+      toast.error(`新增失敗：${err?.message || err?.name || '未知錯誤'}`)
     } finally {
       setBusy(false)
     }
