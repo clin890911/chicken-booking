@@ -109,11 +109,7 @@ export default function AddWalkinModal({ open, onClose, date, onCreated }) {
         {/* 人數：1–8 快選 + 9+ 自由輸入（上限 200） */}
         <PartySizeField total={guests} kids={kids} onChange={(t, c) => { setKids(c); setGuests(t) }} />
 
-        {/* 聯絡 */}
-        <div ref={nameRef}>
-        <Input label="姓名" value={name} onChange={e => setName(e.target.value)} placeholder="王小姐"
-          error={attempted && !name.trim() ? '必填' : ''} />
-        </div>
+        {/* 聯絡：電話在前（與訂位分頁同順序），老客人輸入電話即自動帶出姓名 */}
         <div>
           <Input label="電話（選填，輸入自動帶顧客檔）" type="tel" inputMode="numeric" value={phone}
             onChange={e => setPhone(e.target.value)} placeholder="0912345678" />
@@ -135,6 +131,10 @@ export default function AddWalkinModal({ open, onClose, date, onCreated }) {
               )}
             </div>
           )}
+        </div>
+        <div ref={nameRef}>
+        <Input label="姓名" value={name} onChange={e => setName(e.target.value)} placeholder="王小姐"
+          error={attempted && !name.trim() ? '必填' : ''} />
         </div>
 
         {/* 時段（依當日容量） */}
