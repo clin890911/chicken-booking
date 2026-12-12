@@ -2,6 +2,7 @@ import { compareWaitlistOrder } from '../utils/waitlistOrder'
 import { getSettings, saveSettings, normalizeSettingsShape } from './settingsService'
 import { changedSettingsKeys } from '../utils/settingsScope'
 import { mergeClosures } from '../utils/closuresMerge'
+import * as localStore from './localStore'
 
 const DEFAULT_FUNCTION_BASE = 'https://us-central1-chicken-booking-tw.cloudfunctions.net'
 
@@ -80,14 +81,16 @@ async function staffRequest(url, options = {}) {
 
 function readJson(key, fallback) {
   try {
-    return JSON.parse(localStorage.getItem(key) || JSON.stringify(fallback))
+    return JSON.parse(localStore.getItem(key) || JSON.stringify(fallback))
   } catch {
     return fallback
   }
 }
 
+// 配額滿／私密模式：localStore 改存本分頁記憶體、不往上丟（店員操作不可被本機儲存擋住），
+// 讀取（readJson／localDataset）也先讀記憶體 → 本分頁內新資料照樣進得了雲端推送。
 function writeJson(key, value) {
-  localStorage.setItem(key, JSON.stringify(value))
+  localStore.setItem(key, JSON.stringify(value))
 }
 
 function customersArrayToMap(customers = []) {
@@ -327,12 +330,44 @@ const SYNC_STATE_KEY = 'chicken_sync_state_v1'
 // 同步狀態列（SettingsView）；寫入成功時自動清除旗標（例如私密瀏覽關閉、或釋出空間後）。
 let syncPersistDegraded = false
 export function isSyncPersistDegraded() {
-  return syncPersistDegraded
+  return syncPersistDegraded || memoryOnlyDataKeys().length > 0
+}
+
+// 會參與雲端同步的本機資料 key（集合＋settings）。這些 key 若只活在本分頁記憶體（localStore overlay），
+// 磁碟上的是較舊版本。
+const SETTINGS_STORAGE_KEY = 'chicken_settings_v1'
+const SYNCED_DATA_KEYS = new Set([...Object.values(KEYS), SETTINGS_STORAGE_KEY])
+function memoryOnlyDataKeys() {
+  return localStore.memoryOnlyKeys().filter(k => SYNCED_DATA_KEYS.has(k))
+}
+
+// 畫面用：降級原因（配額滿 vs 私密模式／其他）＋目前已用量。沒有降級回 null。
+export function getLocalPersistIssue() {
+  if (!isSyncPersistDegraded()) return null
+  const failure = localStore.lastStorageFailure()
+  return {
+    cause: failure?.cause || 'unknown',
+    usedBytes: localStore.estimateUsedBytes(),
+    memoryOnlyKeys: memoryOnlyDataKeys(),
+  }
 }
 
 function persistSyncState() {
+  // 🔴 本機資料只活在記憶體（配額滿，localStore 降級）時，先試著把它們補落地；仍有寫不進的就**凍結**
+  // 基準線落地、保留磁碟上較舊的那份同步狀態（PR #109 既有的降級行為）。
+  // 理由：磁碟上的集合是寫入失敗前的舊版；若把「含新文件」的基準線落地，重新整理後會出現
+  // 「基準線有、本機沒有」→ recordLocalDeletes 誤判成本機刪除 → 推送雲端刪除（本機缺資料絕不可被當成雲端刪除）。
+  // 凍結的舊基準線與磁碟上的舊集合是同一個時間點的一致組合。等空間釋出、資料補落地後，下一次就恢復落地。
+  if (localStore.memoryOnlyKeys().length) localStore.flushMemoryOnly()
+  if (initialized && memoryOnlyDataKeys().length) {
+    syncPersistDegraded = true
+    if (isAwaitingFirstPullMarker(loadPersistedSyncState())) {
+      try { localStorage.removeItem(SYNC_STATE_KEY) } catch { /* 只剩降級旗標 */ }
+    }
+    return
+  }
   try {
-    localStorage.setItem(SYNC_STATE_KEY, JSON.stringify({
+    localStore.setItemStrict(SYNC_STATE_KEY, JSON.stringify({
       initialized,
       cloudPulled,
       lastSynced,
@@ -341,6 +376,7 @@ function persistSyncState() {
     syncPersistDegraded = false
   } catch (err) {
     syncPersistDegraded = true
+    localStore.recordStorageFailure(err)
     // eslint-disable-next-line no-console
     console.error(
       '[cloudDataService] persistSyncState 寫入 localStorage 失敗，同步基準線退化為「只在本分頁存活」，' +
@@ -418,6 +454,44 @@ function restoreSyncStateFromStorage() {
 
 function stable(doc) { return JSON.stringify(doc ?? null) }
 
+// === settings 基準線不存 base64 圖片本體（配額根因之一）===
+// settings 帶 heroBanners[].image（可達 2MB）、floorPlan.backgroundImages[floor].url（每張約 500KB）等
+// data: URL。同步基準線原本逐字再存一份 → localStorage 被塞爆。改成：基準線與「比對用的本機值」都把
+// 長 data: 字串換成「原 MIME 前綴＋長度＋雜湊」的短字串。兩邊用同一個函式 → 圖片沒變就相等、
+// 換了圖就不等，dirty 判斷不變（sync-baseline-keyorder 不變量照舊：一律是本機 withDefaults 形式再壓縮）。
+// 保留原前綴（data:image/png…）是為了讓 normalizeSettingsShape 的 startsWith('data:image/') 檢查在
+// 壓縮前後結果一致（壓縮與正規化可交換），renormalizeSettingsBaseline 才不會把底圖洗掉。
+// 🔴 只用在 settings；bookings／tables 基準線會被 JSON.parse 回來做欄位級合併，不可壓縮。
+const DATA_URL_COMPACT_MIN = 256
+function hashString(str) {
+  let h1 = 0x811c9dc5
+  let h2 = 5381
+  for (let i = 0; i < str.length; i += 1) {
+    const c = str.charCodeAt(i)
+    h1 = Math.imul(h1 ^ c, 0x01000193)
+    h2 = (Math.imul(h2, 33) + c) | 0
+  }
+  return (h1 >>> 0).toString(36) + (h2 >>> 0).toString(36)
+}
+export function compactDataUrls(value) {
+  if (typeof value === 'string') {
+    if (value.length <= DATA_URL_COMPACT_MIN || !value.startsWith('data:')) return value
+    const prefix = /^data:[^,;]{0,64}/.exec(value)[0]
+    return `${prefix};sync-hash=${value.length}.${hashString(value)}`
+  }
+  if (Array.isArray(value)) return value.map(compactDataUrls)
+  if (value && typeof value === 'object') {
+    const out = {}
+    for (const [k, v] of Object.entries(value)) out[k] = compactDataUrls(v)
+    return out
+  }
+  return value
+}
+// settings 的基準線／比對字串（取代 stable(settings)）。
+export function settingsFingerprint(settings) {
+  return stable(compactDataUrls(settings))
+}
+
 // settings 基準線字串 → 物件（null／壞值回 null）。
 function parseSettingsBaseline(baseline) {
   if (typeof baseline !== 'string') return null
@@ -440,7 +514,7 @@ function advanceSettingsBaselineKeys(keys, sentSettings) {
   for (const k of keys) {
     if (Object.prototype.hasOwnProperty.call(sentSettings, k)) next[k] = sentSettings[k]
   }
-  lastSynced.settings = stable(normalizeSettingsShape(next))
+  lastSynced.settings = settingsFingerprint(normalizeSettingsShape(next))
 }
 
 // 🔴 落地的 settings 基準線是「當時版本」的本機形式。程式改版後 settings 形狀若演進（新增/調整欄位、
@@ -454,7 +528,7 @@ function renormalizeSettingsBaseline(baseline) {
   try {
     const parsed = JSON.parse(baseline)
     if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) return baseline
-    return stable(normalizeSettingsShape(parsed))
+    return settingsFingerprint(normalizeSettingsShape(parsed))
   } catch {
     return baseline
   }
@@ -486,8 +560,35 @@ function seedLastSyncedFromLocal() {
     Object.entries(indexDocs(col, ds[col])).forEach(([id, doc]) => { map[id] = stable(doc) })
     lastSynced[col] = map
   }
-  lastSynced.settings = stable(ds.settings)
+  lastSynced.settings = settingsFingerprint(ds.settings)
 }
+
+// 舊版落地的同步狀態裡，settings 基準線還是整份 base64 圖片（可達數 MB）。把「磁碟上那一份」原地壓縮：
+// 只把 settings 基準線字串裡的長 data: URL 換成雜湊，其餘一個字不動（內容等價、不推進也不倒退基準線，
+// 與磁碟上的集合仍是同一時間點的一致組合）。模組載入時跑一次；也註冊成 localStore 的配額自癒器。
+// 回傳是否真的釋出了空間。
+function compactPersistedSyncState() {
+  let raw = null
+  try { raw = localStorage.getItem(SYNC_STATE_KEY) } catch { return false }
+  // 便宜的前置檢查：沒有長 data: URL（已壓縮過的只剩短雜湊）就不解析整份 JSON（配額滿時每次寫入失敗都會呼叫）。
+  if (!raw || !/data:[^"\\]{300}/.test(raw)) return false
+  let parsed
+  try { parsed = JSON.parse(raw) } catch { return false }
+  const baseline = parsed?.lastSynced?.settings
+  if (typeof baseline !== 'string') return false
+  let compacted
+  try { compacted = stable(compactDataUrls(JSON.parse(baseline))) } catch { return false }
+  if (compacted.length >= baseline.length) return false
+  parsed.lastSynced.settings = compacted
+  try {
+    localStorage.setItem(SYNC_STATE_KEY, JSON.stringify(parsed)) // 變小的覆寫，不需要額外配額
+    return true
+  } catch {
+    return false
+  }
+}
+localStore.registerQuotaHealer(compactPersistedSyncState)
+compactPersistedSyncState()
 
 // 模組載入（含整頁重新整理）時立即嘗試復原同步基準線，見上方 restoreSyncStateFromStorage 註解。
 restoreSyncStateFromStorage()
@@ -541,6 +642,12 @@ export function applyCloudSnapshot(data = {}) {
   let operationalConflictsResolved = 0
   // 搶桌 409 的候選桌：先依本機＋雲端快照算好要採用雲端的桌與要退回待到的訂位（bookings 比 tables 先跑）。
   const stealPlan = planTableStealResolution(data.tables, data.bookings)
+  // 🔴 本機寫入中途失敗（非儲存層的未知錯誤；配額滿已由 localStore 降級成記憶體、不會丟）時，
+  // 基準線必須整份倒回：迴圈會先把基準線推進成雲端值、再寫本機——若寫入丟錯而基準線留在雲端值，
+  // 本機舊文件會變成 dirty 被推回雲端（蓋掉別台的修改），雲端有、本機沒寫進的文件更會被
+  // recordLocalDeletes 當成本機刪除 → 推送雲端刪除（修正前配額滿時實測會發生）。
+  const baselineBefore = Object.fromEntries(Object.entries(lastSynced).map(([k, v]) => [k, v && typeof v === 'object' ? { ...v } : v]))
+  try {
   for (const col of DIFF_COLLECTIONS) {
     const cloudArr = data[col]
     if (!Array.isArray(cloudArr)) continue
@@ -605,7 +712,7 @@ export function applyCloudSnapshot(data = {}) {
     writeArrayOf(col, Object.values(merged))
   }
   if (data.settings) {
-    const settingsDirty = stable(getSettings()) !== lastSynced.settings
+    const settingsDirty = settingsFingerprint(getSettings()) !== lastSynced.settings
     // 🔴 基準線必須取「存進本機後再讀出來」的形式（getSettings()），不可用雲端原始 payload。
     // saveSettings 會走 withDefaults（{...DEFAULT, ...value}）＝本機 DEFAULT 的 key 順序，
     // 與後端 normalizeStoreSettings 的字面順序不同（例如 seatings/closures 的位置）。
@@ -613,7 +720,11 @@ export function applyCloudSnapshot(data = {}) {
     // settings 被誤判為永久 dirty → 每次 pushChangedData 都夾帶 settings →
     // 非店長角色（無 settings.update）每次推送都被整包 403 → 該裝置永遠無法同步。
     // 另兩處寫基準線（seedLastSyncedFromLocal、push 成功後）本就用本機形式，此處與之對齊。
-    if (!settingsDirty) { saveSettings(data.settings); lastSynced.settings = stable(getSettings()) }
+    if (!settingsDirty) { saveSettings(data.settings); lastSynced.settings = settingsFingerprint(getSettings()) }
+  }
+  } catch (err) {
+    lastSynced = baselineBefore
+    throw err
   }
   cloudPulled = true // 舊裝置（已 initialized、落地狀態沒有 cloudPulled）在第一次成功拉取時開閘
   persistSyncState()
@@ -743,7 +854,7 @@ export async function pushChangedData() {
   // 刪除偵測：上次同步有、現在本機沒有的文件視為「本機已刪」，請後端一併刪除。
   const deletedIds = recordLocalDeletes(ds)
   if (Object.keys(deletedIds).length) hasChange = true
-  const settingsChanged = stable(ds.settings) !== lastSynced.settings
+  const settingsChanged = settingsFingerprint(ds.settings) !== lastSynced.settings
   // 同時告訴後端「相對上次同步基準線改了哪些頂層 key」：訂位專員（settings.closures）後端只套
   // 這裡列出的關閉 key，其餘沿用雲端（避免拿本機可能過時的整份 settings 蓋回雲端）。
   let settingsChangedKeys
@@ -752,7 +863,7 @@ export async function pushChangedData() {
     changed.settings = ds.settings
     hasChange = true
     const baseSettings = parseSettingsBaseline(lastSynced.settings)
-    settingsChangedKeys = changedSettingsKeys(baseSettings || {}, ds.settings)
+    settingsChangedKeys = changedSettingsKeys(baseSettings || {}, compactDataUrls(ds.settings)) // 基準線已壓縮圖片，兩邊同口徑比
     // 沒有基準線（從未同步過 settings）就不送：後端退回舊行為，不可拿預設值假裝是基準。
     closuresBase = baseSettings?.closures
   }
@@ -857,7 +968,7 @@ function finishChangedPushAck({ result, changed, deletedIds, settingsChanged, ds
   if (settingsChanged) {
     // 後端做了休店／關閉三方合併：雲端的 closures＝合併結果（可能含別台同時存的日期），不是本機送出的那份。
     const writtenSettings = applyClosuresMergeResult(ds.settings, result?.closuresMerge)
-    if (!rejected.settings) lastSynced.settings = stable(writtenSettings)
+    if (!rejected.settings) lastSynced.settings = settingsFingerprint(writtenSettings)
     // 部分套用（訂位專員改了關閉設定、同時有不能存的其他 key）：只推進已寫入的 key。
     else if (Array.isArray(result?.settingsApplied) && result.settingsApplied.length) {
       advanceSettingsBaselineKeys(result.settingsApplied, writtenSettings)
@@ -904,7 +1015,7 @@ export function discardRejectedChanges({ writes = [], deletes = [], settings = f
     pendingDeletes[col].forEach(id => { delete lastSynced[col][id] })
     pendingDeletes[col].clear()
   }
-  if (settings) lastSynced.settings = stable(getSettings())
+  if (settings) lastSynced.settings = settingsFingerprint(getSettings())
   persistSyncState()
 }
 
@@ -1022,13 +1133,13 @@ export function acceptWaitlistCommandResult(result) {
     if (col === 'bookings') for (const id of (result.deletedBookingIds || [])) delete merged[id]
     staged[col] = merged
   }
-  const before = Object.fromEntries(Object.keys(staged).map(col => [col, localStorage.getItem(KEYS[col])]))
+  const before = Object.fromEntries(Object.keys(staged).map(col => [col, localStore.getItem(KEYS[col])]))
   try {
     for (const [col, merged] of Object.entries(staged)) writeArrayOf(col, Object.values(merged))
   } catch (error) {
     // Keep the durable command pending; no sync baseline is advanced on a partial local write.
     for (const [col, raw] of Object.entries(before)) {
-      try { if (raw === null) localStorage.removeItem(KEYS[col]); else localStorage.setItem(KEYS[col], raw) } catch { syncPersistDegraded = true }
+      try { if (raw === null) localStore.removeItem(KEYS[col]); else localStore.setItem(KEYS[col], raw) } catch { syncPersistDegraded = true }
     }
     throw error
   }
@@ -1076,10 +1187,10 @@ function applyOperationalSyncAck(result, changed) {
     for (const id of (deleted || [])) { if (!(localArrayOf(col).some(doc=>idOf(col,doc)===id))) delete merged[id] }
     staged[col] = merged
   }
-  const before = Object.fromEntries(Object.keys(staged).map(col=>[col,localStorage.getItem(KEYS[col])]))
+  const before = Object.fromEntries(Object.keys(staged).map(col=>[col,localStore.getItem(KEYS[col])]))
   try { for (const [col,merged] of Object.entries(staged)) writeArrayOf(col,Object.values(merged)) }
   catch (error) {
-    for (const [col,raw] of Object.entries(before)) { try { if(raw===null)localStorage.removeItem(KEYS[col]);else localStorage.setItem(KEYS[col],raw) } catch {syncPersistDegraded=true} }
+    for (const [col,raw] of Object.entries(before)) { try { if(raw===null)localStore.removeItem(KEYS[col]);else localStore.setItem(KEYS[col],raw) } catch {syncPersistDegraded=true} }
     throw error
   }
   if (Object.keys(staged).length) operationalGeneration += 1

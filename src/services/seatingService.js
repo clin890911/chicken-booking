@@ -14,6 +14,7 @@ import { seatedMoveWarningSignature } from '../utils/seatedMoveWarnings'
 import { buildGroupHolds } from '../utils/groupLive'
 import { preferFloorFirst, preferFloorCombo } from '../utils/floorPreference'
 import { todayStr, nowSlot, formatDate } from '../utils/timeSlots'
+import * as localStore from './localStore'
 
 // === 停用/維修守門（service 層底線；UI 防線會被新介面或程式呼叫繞過）===
 // 所有「把客人放上桌」的入口共用：今日停用或維修中的桌一律拒絕。
@@ -772,7 +773,7 @@ export function replacePendingBookingTables(bookingId, tableNumbers, { now = new
   })
   // localStorage 兩份資料寫入失敗時還原快照；不留下半組改桌。
   const keys = ['chicken_tables_v3', 'chicken_bookings_v1']
-  const snapshots = keys.map(key => localStorage.getItem(key))
+  const snapshots = keys.map(key => localStore.getItem(key))
   try {
     const written = tableService.bulkWrite(nextTables)
     if (!written.ok) return written
@@ -780,7 +781,7 @@ export function replacePendingBookingTables(bookingId, tableNumbers, { now = new
     if (!changed) throw new Error('訂位不存在')
     return { ok: true, booking: changed, tableNumbers: nums, kind }
   } catch {
-    try { keys.forEach((key, i) => snapshots[i] == null ? localStorage.removeItem(key) : localStorage.setItem(key, snapshots[i])) }
+    try { keys.forEach((key, i) => snapshots[i] == null ? localStore.removeItem(key) : localStore.setItem(key, snapshots[i])) }
     catch { return { ok: false, error: '裝置儲存異常，請重新整理確認桌況後再操作' } }
     return { ok: false, error: '改桌儲存失敗，原配桌已保留，請重試' }
   }
@@ -856,7 +857,7 @@ export function replaceSeatedBookingTables(bookingId, tableNumbers, { now = new 
     return t
   })
   const keys = ['chicken_tables_v3', 'chicken_bookings_v1']
-  const snapshots = keys.map(key => localStorage.getItem(key))
+  const snapshots = keys.map(key => localStore.getItem(key))
   try {
     const written = tableService.bulkWrite(next)
     if (!written.ok) return written
@@ -871,7 +872,7 @@ export function replaceSeatedBookingTables(bookingId, tableNumbers, { now = new 
     }
     return { ok: true, booking: changed, tableNumbers: nums, releasedPreassigns, freedTables, cleaningTables }
   } catch {
-    try { keys.forEach((key, i) => snapshots[i] == null ? localStorage.removeItem(key) : localStorage.setItem(key, snapshots[i])) }
+    try { keys.forEach((key, i) => snapshots[i] == null ? localStore.removeItem(key) : localStore.setItem(key, snapshots[i])) }
     catch { return { ok: false, error: '裝置儲存異常，請重新整理確認桌況後再操作' } }
     return { ok: false, error: '換桌儲存失敗，原配桌已保留，請重試' }
   }

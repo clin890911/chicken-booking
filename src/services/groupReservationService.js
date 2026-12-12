@@ -20,6 +20,7 @@ import {
   CAPACITY_EXCLUDED_STATUSES,
 } from '../utils/capacity'
 import { isTableUsableOnDate } from '../utils/tableAvailability'
+import * as localStore from './localStore'
 
 const STORAGE_KEY = 'chicken_group_reservations_v1'
 export const GROUP_SCHEMA_VERSION = 1
@@ -28,14 +29,14 @@ export const GROUP_STATUSES = ['planned', 'confirmed', 'arrived', 'completed', '
 
 function read() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    return JSON.parse(localStore.getItem(STORAGE_KEY) || '[]')
   } catch {
     return []
   }
 }
 
 function write(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(list))
 }
 
 function uid() {

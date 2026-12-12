@@ -14,6 +14,7 @@ import * as groupReservationService from '../services/groupReservationService'
 import * as tg from '../services/telegramService'
 import * as cloudData from '../services/cloudDataService'
 import * as opsLogService from '../services/opsLogService'
+import { describeLocalPersistIssue } from '../services/localStore'
 import {
   computeOvertimeActions, computeDayRolloverActions,
   canRunSweeps, filterSweepActionsByPermission, deferUntilCloudPulled, isSweepSnapshotFresh,
@@ -67,6 +68,8 @@ export function BookingProvider({ children }) {
   // 修復前的行為（同步基準線只在本分頁存活），且完全沒有畫面提示。用輪詢把這個模組層級旗標
   // 帶進畫面（見下方 effect），SettingsView 據此顯示明確警示，不再是只有 console.error。
   const [localPersistDegraded, setLocalPersistDegraded] = useState(false)
+  // 降級的真正原因（配額已滿＋已用量／私密模式），給警示列與 toast 顯示。
+  const [localPersistMessage, setLocalPersistMessage] = useState('')
   // 旗標「上一次輪詢看到的值」——只在 false→true 的瞬間主動跳 toast（見下方 effect 與
   // utils/syncStatus.shouldAlertPersistDegraded），避免每 4 秒轟炸。
   const localPersistDegradedRef = useRef(false)
@@ -471,16 +474,16 @@ export function BookingProvider({ children }) {
   // 模式，見上面 syncCloudSoon 的推送失敗提示），不論店主目前在哪個分頁都看得到；
   // SettingsView 的靜態列保留，當作「之後想確認還在不在」的可查詢入口，兩者互補。
   useEffect(() => {
-    if (!isStaff) { setLocalPersistDegraded(false); localPersistDegradedRef.current = false; return }
+    if (!isStaff) { setLocalPersistDegraded(false); setLocalPersistMessage(''); localPersistDegradedRef.current = false; return }
     const check = () => {
       const degraded = cloudData.isSyncPersistDegraded()
+      const message = degraded ? describeLocalPersistIssue(cloudData.getLocalPersistIssue?.() || { cause: 'unknown' }) : ''
       if (shouldAlertPersistDegraded(localPersistDegradedRef.current, degraded)) {
-        toastRef.current?.error?.(
-          '本機儲存空間不足或瀏覽器在無痕模式——你排的桌位可能在重新整理後消失，請聯絡技術支援'
-        )
+        toastRef.current?.error?.(message || '本機儲存寫入失敗，資料可能在重新整理後遺失，請聯絡技術支援')
       }
       localPersistDegradedRef.current = degraded
       setLocalPersistDegraded(degraded)
+      setLocalPersistMessage(message)
     }
     check()
     const id = window.setInterval(check, 4000)
@@ -1016,7 +1019,7 @@ export function BookingProvider({ children }) {
   //   動作函式在每次 render 都會重建，但被記住的是「上次 deps 變動時」那一批——它們的
   //   閉包只讀 settings / usingFirebase（都在 deps 內）、其餘走 ref 或 service，因此不會過期。
   const value = useMemo(() => ({
-    bookings, tables, waitlist, customers, settings, cloudStatus, localPersistDegraded, hydrated,
+    bookings, tables, waitlist, customers, settings, cloudStatus, localPersistDegraded, localPersistMessage, hydrated,
     agencies, guides, groupReservations,
     refresh, pullCloud, migrateLocalToCloud,
     addBooking, updateBooking, cycleStatus, setStatus, markBookingNoshow, undoMarkBookingNoshow,
@@ -1045,7 +1048,7 @@ export function BookingProvider({ children }) {
     createAndReserveGroup, purgeBlankGroups,
     updateSettings, flushCloudNow, discardRejectedChanges,
   }), [
-    bookings, tables, waitlist, customers, settings, cloudStatus, localPersistDegraded, hydrated, pendingWaitlistCommands, waitlistOwner,
+    bookings, tables, waitlist, customers, settings, cloudStatus, localPersistDegraded, localPersistMessage, hydrated, pendingWaitlistCommands, waitlistOwner,
     agencies, guides, groupReservations, usingFirebase,
     refresh, pullCloud, syncCloudSoon, flushCloudNow, discardRejectedChanges,
   ])

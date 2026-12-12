@@ -10,6 +10,7 @@ import * as tableService from './tableService'
 import { splitFields, normalizeSplit, forcedChildNotes } from '../utils/partySplit'
 import { squeezeSeats } from '../utils/capacity'
 import { formatAttribution } from '../utils/adAttribution'
+import * as localStore from './localStore'
 
 const STORAGE_KEY = 'chicken_bookings_v1'
 const NOSHOW_KEY = 'chicken_noshow_v1'
@@ -37,14 +38,14 @@ function releaseAllTablesIfHeldBy(booking, bookingId) {
 
 function read() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    return JSON.parse(localStore.getItem(STORAGE_KEY) || '[]')
   } catch {
     return []
   }
 }
 
 function write(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(list))
 }
 
 function uid() {
@@ -408,14 +409,14 @@ export function unassignTable(bookingId) {
 // === No-show 記錄 ===
 function readNoshow() {
   try {
-    return JSON.parse(localStorage.getItem(NOSHOW_KEY) || '{}')
+    return JSON.parse(localStore.getItem(NOSHOW_KEY) || '{}')
   } catch {
     return {}
   }
 }
 
 function writeNoshow(obj) {
-  localStorage.setItem(NOSHOW_KEY, JSON.stringify(obj))
+  localStore.setItem(NOSHOW_KEY, JSON.stringify(obj))
 }
 
 export function recordNoshow(booking) {
