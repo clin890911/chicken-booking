@@ -337,6 +337,7 @@ export function isSyncPersistDegraded() {
 // 磁碟上的是較舊版本。
 const SETTINGS_STORAGE_KEY = 'chicken_settings_v1'
 const SYNCED_DATA_KEYS = new Set([...Object.values(KEYS), SETTINGS_STORAGE_KEY])
+localStore.setAtomicGroup([...SYNCED_DATA_KEYS])
 function memoryOnlyDataKeys() {
   return localStore.memoryOnlyKeys().filter(k => SYNCED_DATA_KEYS.has(k))
 }
@@ -359,11 +360,10 @@ function persistSyncState() {
   // 「基準線有、本機沒有」→ recordLocalDeletes 誤判成本機刪除 → 推送雲端刪除（本機缺資料絕不可被當成雲端刪除）。
   // 凍結的舊基準線與磁碟上的舊集合是同一個時間點的一致組合。等空間釋出、資料補落地後，下一次就恢復落地。
   if (localStore.memoryOnlyKeys().length) localStore.flushMemoryOnly()
+  // 凍結期間所有同步資料 key 都只進記憶體（localStore 一致性群組），磁碟上的集合整組停在凍結時間點。
+  // 落地的「尚未首拉」標記也保留：磁碟上的集合同樣停在首拉前，標記與它們仍是一致組合。
   if (initialized && memoryOnlyDataKeys().length) {
     syncPersistDegraded = true
-    if (isAwaitingFirstPullMarker(loadPersistedSyncState())) {
-      try { localStorage.removeItem(SYNC_STATE_KEY) } catch { /* 只剩降級旗標 */ }
-    }
     return
   }
   try {

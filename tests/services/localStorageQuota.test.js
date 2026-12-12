@@ -161,6 +161,54 @@ describe('配額滿：拉取（applyCloudSnapshot）不可卡住、不可污染�
     expect(bookingService.listAll().map(b => b.id)).toEqual(['b1', 'b2'])
   })
 
+  it('凍結期間其他同步集合也不落地：重新整理後不會把別台已刪的候位 w2 推回雲端（複審重現情境）', async () => {
+    cloud.applyCloudSnapshot({ bookings: [{ id: 'b1', name: '舊名' }], tables: [], waitlist: [] })
+    const before = persisted()
+    const diskWaitlistBefore = localStorage.getItem('chicken_waitlist_v1')
+    blockBookingsWrite()
+
+    // 拉取：bookings 寫不進（記憶體），同一輪別台新增的候位 w2 也只能進記憶體，不可單獨落地
+    cloud.applyCloudSnapshot({ bookings: [{ id: 'b1', name: '舊名' }], tables: [], waitlist: [{ id: 'w2', name: '候位客', date: '2026-12-12' }] })
+    expect(cloud.localDataset().waitlist.map(w => w.id)).toEqual(['w2'])
+    expect(localStorage.getItem('chicken_waitlist_v1')).toBe(diskWaitlistBefore)
+    expect(persisted()).toEqual(before)
+
+    // 重新整理（配額仍滿）→ 別台把 w2 刪了 → 拉取＋推送：w2 不可被重送
+    await loadModules()
+    const calls = []
+    mockPushOk(calls)
+    cloud.applyCloudSnapshot({ bookings: [{ id: 'b1', name: '舊名' }], tables: [], waitlist: [] })
+    await cloud.pushChangedData()
+    expect(calls.filter(c => (c.dataset.waitlist || []).some(w => w.id === 'w2'))).toEqual([])
+    expect(cloud.localDataset().waitlist).toEqual([])
+  })
+
+  it('空間釋出後整組一起落地、基準線解凍；整組寫不完就倒回、磁碟維持一致', async () => {
+    cloud.applyCloudSnapshot({ bookings: [{ id: 'b1', name: '舊名' }], tables: [], waitlist: [] })
+    const original = localStorage.setItem.bind(localStorage)
+    let blocked = new Set([BOOKINGS_KEY])
+    vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
+      if (blocked.has(k)) throw quotaError()
+      return original(k, v)
+    })
+    cloud.applyCloudSnapshot({ bookings: [{ id: 'b1', name: '改名' }], tables: [], waitlist: [{ id: 'w2', name: '候位客' }] })
+    const diskWaitlist = localStorage.getItem('chicken_waitlist_v1')
+
+    // bookings 寫得進、waitlist 換成寫不進 → 整組倒回：bookings 磁碟值回到舊版
+    blocked = new Set(['chicken_waitlist_v1'])
+    cloud.markLocalAsSynced()
+    expect(JSON.parse(localStorage.getItem(BOOKINGS_KEY))[0].name).toBe('舊名')
+    expect(localStorage.getItem('chicken_waitlist_v1')).toBe(diskWaitlist)
+    expect(cloud.isSyncPersistDegraded()).toBe(true)
+
+    blocked = new Set()
+    cloud.markLocalAsSynced()
+    expect(JSON.parse(localStorage.getItem(BOOKINGS_KEY))[0].name).toBe('改名')
+    expect(JSON.parse(localStorage.getItem('chicken_waitlist_v1')).map(w => w.id)).toEqual(['w2'])
+    expect(Object.keys(persisted().lastSynced.waitlist)).toEqual(['w2'])
+    expect(cloud.isSyncPersistDegraded()).toBe(false)
+  })
+
   it('非儲存層的寫入錯誤讓拉取失敗時，基準線整份倒回（不會留下雲端值造成假刪除／舊版回推）', async () => {
     cloud.applyCloudSnapshot({ bookings: [{ id: 'b1', name: '舊名' }], tables: [], waitlist: [] })
     const original = localStorage.setItem.bind(localStorage)

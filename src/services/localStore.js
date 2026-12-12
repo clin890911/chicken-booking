@@ -90,9 +90,27 @@ export function setItemStrict(key, value) {
   }
 }
 
-// 安全寫入：回傳 true＝已落地；false＝只存在本分頁記憶體（儲存層故障）。未知錯誤照舊丟出。
+// === 一致性群組（同步資料 key）===
+// 群組內任一 key 只在記憶體時，群組內其他 key 的寫入也一律只進記憶體、不落地：
+// 否則重新整理後磁碟上會是「一部分集合新、一部分舊」，而同步基準線凍結在舊版
+// （cloudDataService.persistSyncState）→ 較新的集合被當成未推送變更重推、或把雲端已刪的文件復活。
+// 空間釋出後由 flushMemoryOnly 整組一起落地（失敗就整組倒回），之後基準線才解凍。
+let atomicGroup = new Set()
+export function setAtomicGroup(keys) {
+  atomicGroup = new Set(keys || [])
+}
+function groupFrozen() {
+  for (const key of overlay.keys()) if (atomicGroup.has(key)) return true
+  return false
+}
+
+// 安全寫入：回傳 true＝已落地；false＝只存在本分頁記憶體（儲存層故障或群組凍結中）。未知錯誤照舊丟出。
 export function setItem(key, value) {
   const str = String(value)
+  if (atomicGroup.has(key) && groupFrozen()) {
+    overlay.set(key, str)
+    return false
+  }
   try {
     setItemStrict(key, str)
     overlay.delete(key)
@@ -110,6 +128,8 @@ export function setItem(key, value) {
 }
 
 export function removeItem(key) {
+  // 群組凍結中：刪除也只記在記憶體（null＝已刪），等整組落地時一起刪。
+  if (atomicGroup.has(key) && groupFrozen()) { overlay.set(key, null); return }
   overlay.delete(key)
   const ls = storage()
   if (!ls) return
@@ -122,10 +142,36 @@ export function memoryOnlyKeys() {
 
 // 再試一次把 overlay 落地（例如空間被釋出後）。回傳仍只在記憶體的 key。
 export function flushMemoryOnly() {
+  const group = []
   for (const [key, value] of [...overlay.entries()]) {
+    if (atomicGroup.has(key)) { group.push([key, value]); continue }
     try { setItemStrict(key, value); overlay.delete(key) } catch { /* 仍寫不進 */ }
   }
+  // 大的先寫：配額仍不夠時最先失敗，少做白工與倒回。
+  if (group.length) flushGroup(group.sort((a, b) => (b[1]?.length || 0) - (a[1]?.length || 0)))
   return memoryOnlyKeys()
+}
+
+// 群組整組落地：任一寫不進就把已寫的倒回原值、整組留在記憶體（磁碟維持同一時間點的一致組合）。
+function flushGroup(entries) {
+  const ls = storage()
+  if (!ls) return
+  const before = entries.map(([key]) => { try { return [key, ls.getItem(key)] } catch { return [key, null] } })
+  const done = []
+  try {
+    for (const [key, value] of entries) {
+      if (value === null) ls.removeItem(key)
+      else setItemStrict(key, value)
+      done.push(key)
+    }
+  } catch {
+    for (const [key, old] of before) {
+      if (!done.includes(key)) continue
+      try { ls.removeItem(key); if (old !== null) ls.setItem(key, old) } catch { /* 倒回不了：維持記憶體，下次再試 */ }
+    }
+    return
+  }
+  for (const [key] of entries) overlay.delete(key)
 }
 
 // 估算目前 localStorage 已用量（UTF-16：每字元 2 bytes；key 與 value 都算）。
