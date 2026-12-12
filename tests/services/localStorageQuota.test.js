@@ -317,3 +317,28 @@ describe('警示原因判斷', () => {
     expect(cloud.getLocalPersistIssue().cause).toBe('quota')
   })
 })
+
+describe('群組整組落地失敗時的倒回（審查發現：倒回順序錯會讓 key 從磁碟消失）', () => {
+  it('一縮一漲的群組倒回後，每個 key 都回到舊值、沒有任何 key 消失', () => {
+    localStore.__resetLocalStoreForTests()
+    localStore.setAtomicGroup(['A', 'B', 'C'])
+    localStorage.setItem('A', 'a'.repeat(29)) // 30
+    localStorage.setItem('B', 'b'.repeat(4))  // 5
+    localStorage.setItem('C', 'c'.repeat(4))  // 5 → 共 40
+    const spy = installQuota(50)
+    // B 變大寫不進 → 群組凍結；A（縮小）、C 之後也只進記憶體
+    expect(localStore.setItem('B', 'B'.repeat(19))).toBe(false)
+    expect(localStore.setItem('A', 'A'.repeat(20))).toBe(false)
+    expect(localStore.setItem('C', 'C'.repeat(14))).toBe(false)
+    // 整組落地：A、B 寫得進、C 寫不進 → 必須倒回
+    const left = localStore.flushMemoryOnly()
+    expect(left.sort()).toEqual(['A', 'B', 'C'])
+    spy.mockRestore()
+    expect(localStorage.getItem('A')).toBe('a'.repeat(29))
+    expect(localStorage.getItem('B')).toBe('b'.repeat(4))
+    expect(localStorage.getItem('C')).toBe('c'.repeat(4))
+    // 記憶體仍是新值
+    expect(localStore.getItem('A')).toBe('A'.repeat(20))
+    localStore.setAtomicGroup([])
+  })
+})

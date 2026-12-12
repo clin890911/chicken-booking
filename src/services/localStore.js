@@ -165,9 +165,13 @@ function flushGroup(entries) {
       done.push(key)
     }
   } catch {
-    for (const [key, old] of before) {
-      if (!done.includes(key)) continue
-      try { ls.removeItem(key); if (old !== null) ls.setItem(key, old) } catch { /* 倒回不了：維持記憶體，下次再試 */ }
+    // 反向倒回：每一步都回到「先前已放得下」的狀態，避免倒回時自己撞配額。
+    // 直接覆寫舊值（不先 removeItem）：就算覆寫失敗，key 也只會停在新值，不會從磁碟消失
+    // （消失＝重新整理後該集合讀成空 → 對照凍結基準線會被當成本機刪除推上雲端）。
+    const prev = new Map(before)
+    for (const key of [...done].reverse()) {
+      const old = prev.get(key)
+      try { if (old === null) ls.removeItem(key); else ls.setItem(key, old) } catch { /* 倒回不了：維持記憶體，下次再試 */ }
     }
     return
   }
