@@ -69,6 +69,13 @@ export function daysAhead(date, today) {
   return Math.round((a - b) / 86400000)
 }
 
+// 客人進站當下的台北時間整點（0–23），用來看「傍晚進站、今天已截止」這類時段型問題。
+// 固定用台北時區，不受客人裝置時區影響。
+export function taipeiHour(now = new Date()) {
+  const h = Number(new Intl.DateTimeFormat('en-US', { timeZone: 'Asia/Taipei', hour: '2-digit', hourCycle: 'h23' }).format(now))
+  return Number.isInteger(h) && h >= 0 && h <= 23 ? h : undefined
+}
+
 // 訂位事件的共同參數：人數、提前幾天、星期、時段、午晚餐。沒有任何可識別個人的欄位。
 export function bookingParams({ guests, date, timeSlot } = {}, today) {
   const params = {}

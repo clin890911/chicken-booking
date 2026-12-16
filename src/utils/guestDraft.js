@@ -25,6 +25,12 @@ export function loadGuestDraft() {
     return draft?.version === 1 && /^[a-f0-9]{64}$/.test(draft.submissionKey) && ['editing', 'pending', 'unknown'].includes(draft.phase) && validPayload ? { ...draft, payload: canonicalGuestPayload(payload) } : null
   } catch { return null }
 }
+// 編輯中草稿的日期已經過去（隔天回來、或分頁被還原）→ 日期改成今天、清掉時段，
+// 姓名電話人數保留。送出結果未確認的草稿（pending/unknown）是取回原訂位的憑據，原樣保留不動。
+export function freshenGuestDraft(draft, today) {
+  if (!draft || isUncertainDraft(draft) || !(draft.payload?.date < today)) return draft
+  return { ...draft, payload: { ...draft.payload, date: today, timeSlot: '' } }
+}
 export function saveGuestDraft(draft) {
   storage().setItem(KEY, JSON.stringify(draft))
   // Fail before sending if the browser cannot durably retain the recovery key.
