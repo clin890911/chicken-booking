@@ -111,7 +111,7 @@ const ReadOnlyContext = createContext(false)
 const READONLY_EXEMPT_SECTIONS = ['noshow', 'account', 'firestore', 'device-display']
 
 export default function SettingsView({ onOpenCustomer }) {
-  const { settings, bookings, updateSettings, flushCloudNow, cloudStatus, migrateLocalToCloud, pullCloud, discardRejectedChanges, localPersistDegraded } = useBooking()
+  const { settings, bookings, updateSettings, flushCloudNow, cloudStatus, migrateLocalToCloud, pullCloud, discardRejectedChanges, localPersistDegraded, localPersistMessage } = useBooking()
   const { user, signOut, can, usingFirebase } = useAuth()
   const toast = useToast()
   const confirm = useConfirm()
@@ -623,7 +623,8 @@ export default function SettingsView({ onOpenCustomer }) {
           不掛在 usingFirebase 底下：這是純 localStorage 問題，本機模式一樣會中。 */}
       {localPersistDegraded && (
         <div className="mb-2 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-red-300 bg-red-50 px-4 py-2 text-sm font-bold text-chicken-red">
-          <span>本機儲存空間不足或瀏覽器處於無痕/私密瀏覽模式，佈局變更可能在重新整理後遺失。建議清出裝置空間，或關閉無痕/私密瀏覽模式後重新整理頁面。</span>
+          {/* 原因由 localStore.describeLocalPersistIssue 判斷：配額已滿（含已用量）優先，私密模式為次要說法。 */}
+          <span data-testid="local-persist-banner">{localPersistMessage || '本機儲存寫入失敗（可能是瀏覽器處於無痕/私密瀏覽模式，或裝置空間不足），佈局變更可能在重新整理後遺失。'}</span>
         </div>
       )}
 

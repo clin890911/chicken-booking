@@ -2,18 +2,19 @@
 // 用隨機 id 當主鍵；agencyId 為所屬旅行社外鍵。
 // schema: { id, agencyId, name, phone, lineId, note, archived, createdAt, updatedAt }
 // 後端：localStorage（v1）+ 差異同步到 Firestore（cloudDataService 已註冊此集合）
+import * as localStore from './localStore'
 const STORAGE_KEY = 'chicken_guides_v1'
 
 function read() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    return JSON.parse(localStore.getItem(STORAGE_KEY) || '[]')
   } catch {
     return []
   }
 }
 
 function write(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(list))
 }
 
 function uid() {

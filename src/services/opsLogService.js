@@ -2,12 +2,13 @@
 // 操作者要能回答「這桌怎麼自己空了」——toast 會過期，這裡留可查的痕跡。
 // 本機 localStorage、cap 200 筆；不上雲（上雲需動 functions 集合白名單，列後續增強）。
 
+import * as localStore from './localStore'
 const STORAGE_KEY = 'chicken_ops_log_v1'
 const CAP = 200
 
 function read() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStore.getItem(STORAGE_KEY)
     const list = raw ? JSON.parse(raw) : []
     return Array.isArray(list) ? list : []
   } catch {
@@ -16,7 +17,7 @@ function read() {
 }
 
 function write(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, CAP)))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(list.slice(0, CAP)))
 }
 
 // entry: { kind: 'auto-release' | 'day-rollover', message, tableNumber?, bookingId?, groupId?, minutes? }
@@ -40,5 +41,5 @@ export function listToday(today) {
 }
 
 export function clearAll() {
-  localStorage.removeItem(STORAGE_KEY)
+  localStore.removeItem(STORAGE_KEY)
 }
