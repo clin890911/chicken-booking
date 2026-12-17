@@ -157,3 +157,12 @@ describe('assetService.uploadAsset', () => {
     expect(global.fetch).not.toHaveBeenCalled()
   })
 })
+
+describe('資產網址規則前後端成對', () => {
+  it('前端 SITE_ASSET_URL_RE 與後端 ASSET_URL_RE 完全一致', async () => {
+    const front = await import('../../src/utils/siteAsset')
+    const back = await import('../../functions/lib/siteAssets.js')
+    expect(front.SITE_ASSET_URL_RE.source).toBe(back.ASSET_URL_RE.source)
+    expect(front.SITE_ASSET_URL_RE.flags).toBe(back.ASSET_URL_RE.flags)
+  })
+})

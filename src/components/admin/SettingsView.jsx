@@ -1289,8 +1289,9 @@ function InlineImageMigration({ settings, isDirty, updateSettings, flushCloudNow
       )
       const { patch, replaced } = applyMigratedUrls(latestRef.current, items, urlsByKey)
       if (replaced > 0) {
-        const saved = updateSettings(patch)
-        onSaved?.(saved)
+        updateSettings(patch)
+        // 搬移期間表單可能又被改過：只把表單裡同一張舊圖換成網址，不整份覆寫（保留店員剛改的其他欄位）
+        onSaved?.(prev => ({ ...prev, ...applyMigratedUrls(prev, items, urlsByKey).patch }))
       }
       const failMsg = failed.length ? `；${failed.length} 張失敗（${failed[0].error}）` : ''
       if (replaced === 0) {
