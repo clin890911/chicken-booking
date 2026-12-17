@@ -133,6 +133,45 @@ let lastSynced = { ...emptyColMap(), settings: null }
 // 本機已刪、尚未經雲端確認刪除的文件 id。用來在「刪除後、下一輪推送成功前」的
 // 拉取視窗內，阻止 applyCloudSnapshot 把仍存在於雲端的文件復原回本機（修 F-A）。
 const pendingDeletes = Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, new Set()]))
+// 由 adoptDoc／editOutOfWindow 從雲端收進來的窗外文件 id。店員之後若真的刪掉它，
+// recordLocalDeletes 必須照推刪除（不可被「窗外＝修剪殘留」的防線吞掉）。被修剪或 (a) 移除時一併清掉。
+const adoptedIds = Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, new Set()]))
+// 拉取時「因雲端沒回（a）或日期窗修剪（b）」而從本機拿掉的 id（預寫紀錄，寫集合之前先落地）。
+// recordLocalDeletes 看到「基準線有、本機沒有」且 id 在這裡 → 是修剪殘留（斷電：集合已寫、基準線沒落地；
+// 或另一分頁記憶體裡的舊基準線），只清基準線、絕不推刪除。🔴 涵蓋日期壞掉的文件（寬鬆 keepDoc 會說保留）。
+// 每集合只留最近 PRUNED_LOG_MAX 筆；寫不進（配額滿）就只剩記憶體，退回寬鬆 keepDoc 防線。
+const PRUNED_LOG_KEY = 'chicken_sync_pruned_v1'
+const PRUNED_LOG_MAX = 3000
+function readPrunedLog() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PRUNED_LOG_KEY) || 'null')
+    return raw && typeof raw === 'object' ? raw : {}
+  } catch { return {} }
+}
+const prunedLogMemory = Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, new Set()]))
+function notePruned(col, ids) {
+  if (!ids.length) return
+  const log = readPrunedLog()
+  const list = (Array.isArray(log[col]) ? log[col] : []).filter(id => !ids.includes(id)).concat(ids).slice(-PRUNED_LOG_MAX)
+  log[col] = list
+  ids.forEach(id => prunedLogMemory[col].add(id))
+  try { localStorage.setItem(PRUNED_LOG_KEY, JSON.stringify(log)) } catch { /* 配額滿：只剩記憶體 */ }
+}
+function forgetPruned(col, ids) {
+  const hit = ids.filter(id => prunedLogMemory[col].has(id))
+  const log = readPrunedLog()
+  const list = Array.isArray(log[col]) ? log[col] : []
+  const set = new Set(ids)
+  if (!hit.length && !list.some(id => set.has(id))) return
+  hit.forEach(id => prunedLogMemory[col].delete(id))
+  log[col] = list.filter(id => !set.has(id))
+  try { localStorage.setItem(PRUNED_LOG_KEY, JSON.stringify(log)) } catch { /* 忽略 */ }
+}
+function wasPruned(col, id) {
+  if (prunedLogMemory[col].has(id)) return true
+  const list = readPrunedLog()[col]
+  return Array.isArray(list) && list.includes(id)
+}
 let initialized = false
 
 // === 推送閘門：這台裝置「第一次成功拉取雲端」之前，一律不推送 ===
@@ -375,6 +414,7 @@ function persistSyncState() {
       cloudPulled,
       lastSynced,
       pendingDeletes: Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, [...pendingDeletes[c]]])),
+      adoptedIds: Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, [...adoptedIds[c]]])),
     }))
     syncPersistDegraded = false
   } catch (err) {
@@ -440,6 +480,7 @@ function restoreSyncStateFromStorage() {
     lastSynced.settings = renormalizeSettingsBaseline(lastSynced.settings)
     for (const col of DIFF_COLLECTIONS) {
       pendingDeletes[col] = new Set(persisted.pendingDeletes?.[col] || [])
+      adoptedIds[col] = new Set(persisted.adoptedIds?.[col] || [])
     }
     return
   }
@@ -621,6 +662,7 @@ function pruneCleanOutOfWindow(col, docsById, win, ctx) {
     if (keepDoc(col, doc, win, ctx)) continue
     delete docsById[id]
     delete lastSynced[col][id]
+    adoptedIds[col].delete(id)
     pruned.push(id)
   }
   return pruned
@@ -674,7 +716,11 @@ export function applyCloudSnapshot(data = {}) {
     })
     for (const col of WINDOWED_COLLECTIONS) {
       const docs = indexDocs(col, localArrayOf(col))
-      if (pruneCleanOutOfWindow(col, docs, win, firstCtx).length) writeArrayOf(col, Object.values(docs))
+      const pruned = pruneCleanOutOfWindow(col, docs, win, firstCtx)
+      if (pruned.length) {
+        if (col === 'bookings' || col === 'groupReservations') notePruned(col, pruned)
+        writeArrayOf(col, Object.values(docs))
+      }
     }
     initialized = true
     cloudPulled = true // 🔴 推送閘門只在 applyCloudSnapshot（成功套用一次雲端快照）打開
@@ -764,8 +810,9 @@ export function applyCloudSnapshot(data = {}) {
     // (a) 本機有、合併後沒有（雲端沒回、本機也沒改）→ 從本機移除的同時清掉基準線。
     // 🔴 修既有 bug：以前只移除文件、基準線留著 → 下一次 recordLocalDeletes 當成「本機刪除」推上雲
     //    （後端有日期窗時＝把雲端窗外的真資料刪掉；候位則整包 409）。雲端沒回不等於本機刪除。
+    const removedIds = []
     for (const id of Object.keys(localMap)) {
-      if (!merged[id] && !pendingDeletes[col].has(id)) delete lastSynced[col][id]
+      if (!merged[id] && !pendingDeletes[col].has(id)) { delete lastSynced[col][id]; adoptedIds[col].delete(id); removedIds.push(id) }
     }
     // (b) 日期窗修剪：乾淨的窗外文件從本機與基準線一起拿掉（dirty 保留待推）。
     if (WINDOWED_COLLECTIONS.includes(col)) {
@@ -774,7 +821,12 @@ export function applyCloudSnapshot(data = {}) {
         bookings: col === 'customers' ? (mergedDocs.bookings || localArrayOf('bookings')) : [],
         waitlist: col === 'customers' ? (mergedDocs.waitlist || localArrayOf('waitlist')) : [],
       })
-      pruneCleanOutOfWindow(col, merged, win, ctx)
+      removedIds.push(...pruneCleanOutOfWindow(col, merged, win, ctx))
+    }
+    // 預寫：先記下這輪拿掉的 id，再寫集合（斷電在兩者之間也不會被誤判成刪除）；雲端又回來的從紀錄移除。
+    if (col === 'bookings' || col === 'groupReservations') {
+      notePruned(col, removedIds)
+      forgetPruned(col, Object.keys(merged))
     }
     mergedDocs[col] = Object.values(merged)
     writeArrayOf(col, mergedDocs[col])
@@ -897,10 +949,19 @@ function recordLocalDeletes(ds) {
       if (pendingDeletes[col].has(id)) return true
       if (col === 'customers') { delete lastSynced[col][id]; return false }
       if (col === 'bookings' || col === 'groupReservations') {
+        // 從雲端收進來的窗外文件被店員刪掉＝真的刪除，照推。
+        if (adoptedIds[col].has(id)) { adoptedIds[col].delete(id); return true }
+        // 拉取時被 (a)／(b) 拿掉的（預寫紀錄）＝修剪殘留，只清基準線。
+        if (wasPruned(col, id)) { delete lastSynced[col][id]; return false }
         let base = null
         try { base = JSON.parse(lastSynced[col][id]) } catch { base = null }
         if (base && typeof base === 'object') {
-          if (!win) { win = computeWindow(); ctx = windowContext(win, { tables: [ds.tables] }) }
+          if (!win) {
+            win = computeWindow()
+            // 佔桌口徑取「目前本機桌」∪「基準線上的桌」：同一輪剛清桌釋出的舊訂位／團單被刪時仍算被佔用 → 照推刪除。
+            const baseTables = Object.values(lastSynced.tables || {}).map(v => { try { return JSON.parse(v) } catch { return null } }).filter(Boolean)
+            ctx = windowContext(win, { tables: [ds.tables, baseTables] })
+          }
           if (!keepDoc(col, base, win, ctx)) { delete lastSynced[col][id]; return false }
         }
       }
@@ -1134,6 +1195,8 @@ export function adoptDoc(col, doc) {
   if (col === 'waitlist') list = list.sort(compareWaitlistOrder)
   writeArrayOf(col, list)
   lastSynced[col][id] = stable(doc)
+  if (!local) adoptedIds[col].add(id)
+  forgetPruned(col, [id])
   persistSyncState()
   return doc
 }

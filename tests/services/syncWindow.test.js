@@ -500,3 +500,56 @@ describe('parity：後端回傳的一定是前端 keepDoc 的子集合（防拉�
     expect([...a.groupIds]).toEqual([...b.groupIds])
   })
 })
+
+describe('驗收補強：刪除防線的嚴格判斷', () => {
+  it('日期壞掉的訂位：雲端不回 → 本機移除；斷電留下舊基準線也不推刪除（雲端資料保留）', async () => {
+    const data = fixture()
+    data.bookings.push({ id: 'bNoDate', name: '壞日期', phone: '0911000099', timeSlot: '12:00', status: 'confirmed' })
+    await seedFullDevice(data)
+    const server = makeServer(data, { mode: 'new' })
+    const staleState = clone(persisted()) // 含 bNoDate 的舊基準線
+    await pull()
+    expect(localIds('bookings')).not.toContain('bNoDate')
+    // 模擬斷電：集合已寫、基準線沒落地
+    localStorage.setItem(SYNC_STATE_KEY, JSON.stringify(staleState))
+    await loadModules()
+    await cloud.pushChangedData()
+    expect(deletesOf(server)).toEqual([])
+    expect(server.state.bookings.has('bNoDate')).toBe(true)
+  })
+
+  it('adoptDoc 收進的窗外訂位被店員刪掉 → 照推刪除', async () => {
+    await seedFullDevice()
+    const server = makeServer(fixture(), { mode: 'new' })
+    await pull()
+    const fetched = { ...fixture().bookings.find(b => b.id === 'bOld') }
+    cloud.adoptDoc('bookings', fetched)
+    localStorage.setItem(KEY.bookings, JSON.stringify(readLocal('bookings').filter(b => b.id !== 'bOld')))
+    await loadModules() // 重新整理後 adopted 標記仍在（已落地）
+    await cloud.pushChangedData()
+    expect(deletesOf(server).map(p => p.dataset.deletedIds)).toEqual([{ bookings: ['bOld'] }])
+    expect(server.state.bookings.has('bOld')).toBe(false)
+  })
+
+  it('adoptDoc 收進後沒動 → 下一次拉取修剪、adopted 標記一併清掉，之後不推刪除', async () => {
+    await seedFullDevice()
+    const server = makeServer(fixture(), { mode: 'new' })
+    await pull()
+    cloud.adoptDoc('bookings', { ...fixture().bookings.find(b => b.id === 'bOld') })
+    await pull()
+    expect(localIds('bookings')).not.toContain('bOld')
+    expect(persisted().adoptedIds?.bookings || []).not.toContain('bOld')
+    await cloud.pushChangedData()
+    expect(deletesOf(server)).toEqual([])
+  })
+
+  it('同一輪清桌釋出＋刪除被佔用的舊訂位 → 以基準線上的桌判定仍被佔用，照推刪除', async () => {
+    await seedFullDevice()
+    const server = makeServer(fixture(), { mode: 'new' })
+    await pull()
+    localStorage.setItem(KEY.tables, JSON.stringify(readLocal('tables').map(t => (t.number === 'T1' ? { number: 'T1', capacity: 4, status: 'vacant' } : t))))
+    localStorage.setItem(KEY.bookings, JSON.stringify(readLocal('bookings').filter(b => b.id !== 'bPinned')))
+    await cloud.pushChangedData()
+    expect(deletesOf(server).map(p => p.dataset.deletedIds)).toEqual([{ bookings: ['bPinned'] }])
+  })
+})
