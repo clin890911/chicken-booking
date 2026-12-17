@@ -8,7 +8,8 @@ import TablePickField from './TablePickField'
 import { useToast } from '../ui/Toast'
 import { useBooking } from '../../contexts/BookingContext'
 import { useAuth } from '../../contexts/AuthContext'
-import * as customerService from '../../services/customerService'
+import { useCustomerLookup } from '../../hooks/useCloudHistory'
+import { CloudLookupNote } from './ReturningGuestBadges'
 import { getNoshowCount } from '../../services/bookingService'
 import { todayStr, dayLabel, formatDate, addDays } from '../../utils/timeSlots'
 import { isTableUsableOnDate } from '../../utils/tableAvailability'
@@ -78,14 +79,10 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   const slotRef = useRef(null)
 
   // 自動帶顧客檔
-  const matchedCustomer = useMemo(() => {
-    if (phone.length < 4) return null
-    const c = customerService.getByPhone(phone)
-    if (c) return c
-    // 部分模糊：用 search
-    const matches = customerService.search(phone)
-    return matches.length === 1 ? matches[0] : null
-  }, [phone])
+  // 本機（日期窗內）找不到、電話滿 8 碼 → 向雲端查老顧客檔（見 hooks/useCloudHistory）。
+  // 雲端查到的顧客在建立訂位時由 bookingService.create 收進本機，不會另建空白顧客檔。
+  const customerLookup = useCustomerLookup(phone)
+  const matchedCustomer = customerLookup.customer
 
   const noshowCount = phone ? getNoshowCount(phone) : 0
 
@@ -331,7 +328,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
               <div className="mt-2 flex flex-wrap gap-2 text-xs">
                 {matchedCustomer && (
                   <span className="px-2.5 py-1 bg-chicken-green/15 text-chicken-green rounded-full font-bold">
-                    第 {(matchedCustomer.visits || 0) + 1} 次 · 上次 {new Date(matchedCustomer.lastVisit).toLocaleDateString('zh-TW')}
+                    第 {(matchedCustomer.visits || 0) + 1} 次{matchedCustomer.lastVisit ? ` · 上次 ${new Date(matchedCustomer.lastVisit).toLocaleDateString('zh-TW')}` : ''}
                   </span>
                 )}
                 {matchedCustomer?.vipTier && matchedCustomer.vipTier !== 'none' && (
@@ -356,6 +353,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
                 )}
               </div>
             )}
+            <CloudLookupNote lookup={customerLookup} />
           </div>
           <div ref={nameRef} className={attempted && !name.trim() ? 'rounded-xl ring-2 ring-chicken-red/40 p-2 -m-2' : ''}>
             <HonorificNameField

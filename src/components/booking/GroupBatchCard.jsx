@@ -36,7 +36,7 @@ function GroupBatchCard({ group, batch, onOpen }) {
         <span className="font-bold tabular-nums">{guests} 位</span>
         <span className="tabular-nums">{nums.length > 0 ? `桌 ${nums.join('、')}` : '未圈桌'}</span>
         {group.guideName && <span className="text-chicken-brown/50">導遊 {group.guideName}</span>}
-        <span className="text-indigo-600/70 font-bold ml-auto">點擊開團單 ›</span>
+        <span className="text-indigo-600/70 font-bold ml-auto">{onOpen ? '點擊開團單 ›' : '雲端紀錄（唯讀）'}</span>
       </div>
     </button>
   )

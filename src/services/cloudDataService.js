@@ -3,6 +3,7 @@ import { getSettings, saveSettings, normalizeSettingsShape } from './settingsSer
 import { changedSettingsKeys } from '../utils/settingsScope'
 import { mergeClosures } from '../utils/closuresMerge'
 import * as localStore from './localStore'
+import { computeWindow, keepDoc, tablePins, referencedPhones, windowQueryString, WINDOWED_COLLECTIONS } from '../utils/syncWindow'
 
 const DEFAULT_FUNCTION_BASE = 'https://us-central1-chicken-booking-tw.cloudfunctions.net'
 
@@ -29,6 +30,8 @@ let operationalGeneration = 0
 let operationalInFlight = 0
 let pendingSyncAck = null
 const snapshotGeneration = Symbol('operationalGeneration')
+// pullCloudData 發請求當下算好的日期窗（掛在回應上）：套用時用同一個窗，跨午夜也不會修掉剛拉回來的文件。
+const snapshotWindow = Symbol('syncWindow')
 
 let _tokenProvider = null
 export function setAuthTokenProvider(fn) {
@@ -130,6 +133,45 @@ let lastSynced = { ...emptyColMap(), settings: null }
 // 本機已刪、尚未經雲端確認刪除的文件 id。用來在「刪除後、下一輪推送成功前」的
 // 拉取視窗內，阻止 applyCloudSnapshot 把仍存在於雲端的文件復原回本機（修 F-A）。
 const pendingDeletes = Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, new Set()]))
+// 由 adoptDoc／editOutOfWindow 從雲端收進來的窗外文件 id。店員之後若真的刪掉它，
+// recordLocalDeletes 必須照推刪除（不可被「窗外＝修剪殘留」的防線吞掉）。被修剪或 (a) 移除時一併清掉。
+const adoptedIds = Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, new Set()]))
+// 拉取時「因雲端沒回（a）或日期窗修剪（b）」而從本機拿掉的 id（預寫紀錄，寫集合之前先落地）。
+// recordLocalDeletes 看到「基準線有、本機沒有」且 id 在這裡 → 是修剪殘留（斷電：集合已寫、基準線沒落地；
+// 或另一分頁記憶體裡的舊基準線），只清基準線、絕不推刪除。🔴 涵蓋日期壞掉的文件（寬鬆 keepDoc 會說保留）。
+// 每集合只留最近 PRUNED_LOG_MAX 筆；寫不進（配額滿）就只剩記憶體，退回寬鬆 keepDoc 防線。
+const PRUNED_LOG_KEY = 'chicken_sync_pruned_v1'
+const PRUNED_LOG_MAX = 3000
+function readPrunedLog() {
+  try {
+    const raw = JSON.parse(localStorage.getItem(PRUNED_LOG_KEY) || 'null')
+    return raw && typeof raw === 'object' ? raw : {}
+  } catch { return {} }
+}
+const prunedLogMemory = Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, new Set()]))
+function notePruned(col, ids) {
+  if (!ids.length) return
+  const log = readPrunedLog()
+  const list = (Array.isArray(log[col]) ? log[col] : []).filter(id => !ids.includes(id)).concat(ids).slice(-PRUNED_LOG_MAX)
+  log[col] = list
+  ids.forEach(id => prunedLogMemory[col].add(id))
+  try { localStorage.setItem(PRUNED_LOG_KEY, JSON.stringify(log)) } catch { /* 配額滿：只剩記憶體 */ }
+}
+function forgetPruned(col, ids) {
+  const hit = ids.filter(id => prunedLogMemory[col].has(id))
+  const log = readPrunedLog()
+  const list = Array.isArray(log[col]) ? log[col] : []
+  const set = new Set(ids)
+  if (!hit.length && !list.some(id => set.has(id))) return
+  hit.forEach(id => prunedLogMemory[col].delete(id))
+  log[col] = list.filter(id => !set.has(id))
+  try { localStorage.setItem(PRUNED_LOG_KEY, JSON.stringify(log)) } catch { /* 忽略 */ }
+}
+function wasPruned(col, id) {
+  if (prunedLogMemory[col].has(id)) return true
+  const list = readPrunedLog()[col]
+  return Array.isArray(list) && list.includes(id)
+}
 let initialized = false
 
 // === 推送閘門：這台裝置「第一次成功拉取雲端」之前，一律不推送 ===
@@ -372,6 +414,7 @@ function persistSyncState() {
       cloudPulled,
       lastSynced,
       pendingDeletes: Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, [...pendingDeletes[c]]])),
+      adoptedIds: Object.fromEntries(DIFF_COLLECTIONS.map(c => [c, [...adoptedIds[c]]])),
     }))
     syncPersistDegraded = false
   } catch (err) {
@@ -437,6 +480,7 @@ function restoreSyncStateFromStorage() {
     lastSynced.settings = renormalizeSettingsBaseline(lastSynced.settings)
     for (const col of DIFF_COLLECTIONS) {
       pendingDeletes[col] = new Set(persisted.pendingDeletes?.[col] || [])
+      adoptedIds[col] = new Set(persisted.adoptedIds?.[col] || [])
     }
     return
   }
@@ -593,6 +637,37 @@ compactPersistedSyncState()
 // 模組載入（含整頁重新整理）時立即嘗試復原同步基準線，見上方 restoreSyncStateFromStorage 註解。
 restoreSyncStateFromStorage()
 
+// === 本機日期窗修剪（localStorage 只留近期資料）===
+// 每次拉取都把「乾淨（＝與基準線一致）、不在待刪、且 keepDoc 判定窗外」的文件從本機集合與基準線一起拿掉。
+// 不看後端有沒有套窗口（舊後端全回也照縮）：既有的滿載 iPad 第一次拉取就變小。
+// 🔴 窗外修剪絕不是雲端刪除：文件與基準線同時移除 → recordLocalDeletes 看不到「基準線有、本機沒有」。
+//    就算兩者沒能一起落地（寫完集合、落地基準線前斷電），recordLocalDeletes 也有窗外防線。
+// 🔴 dirty（本機有未推送變更）一律保留，推送確認後才會在下一次拉取被修剪。
+function windowContext(win, { tables = [], bookings = [], waitlist = [] } = {}) {
+  const pins = tablePins(...tables)
+  return {
+    pinnedBookings: pins.bookingIds,
+    pinnedGroups: pins.groupIds,
+    phones: referencedPhones(bookings, waitlist, win),
+  }
+}
+
+// docsById：該集合即將寫回本機的文件（id→doc，會被原地修改）。回傳被修剪的 id。
+function pruneCleanOutOfWindow(col, docsById, win, ctx) {
+  if (!WINDOWED_COLLECTIONS.includes(col) || !win) return []
+  const pruned = []
+  for (const [id, doc] of Object.entries(docsById)) {
+    if (pendingDeletes[col].has(id)) continue
+    if (lastSynced[col][id] !== stable(doc)) continue // dirty：保留待推
+    if (keepDoc(col, doc, win, ctx)) continue
+    delete docsById[id]
+    delete lastSynced[col][id]
+    adoptedIds[col].delete(id)
+    pruned.push(id)
+  }
+  return pruned
+}
+
 // 整份推送/採用後呼叫：把目前本機狀態標記為「與雲端一致」，重置差異基準。
 export function markLocalAsSynced() {
   seedLastSyncedFromLocal()
@@ -602,6 +677,8 @@ export function markLocalAsSynced() {
 
 export function applyCloudSnapshot(data = {}) {
   if (data[snapshotGeneration] !== undefined && data[snapshotGeneration] !== operationalGeneration) return { stale: true }
+  // 日期窗：拉取當下算的那個（直接呼叫 applyCloudSnapshot 的測試／舊路徑沒有 → 用現在重算）。
+  const win = data[snapshotWindow] || computeWindow()
   // 首次拉取：以雲端為準，並 seed lastSynced（之後才做合併）。
   // initialized=false 代表模組載入時本機沒有任何集合資料（或落地了「尚未首拉」標記），
   // 所以此刻本機的東西只有兩種來源：tableService 種的出廠佔位桌、首拉前在這台新建的文件。
@@ -631,6 +708,21 @@ export function applyCloudSnapshot(data = {}) {
     for (const [col, ids] of Object.entries(localOnlyIds)) {
       ids.forEach(id => { delete lastSynced[col][id] })
     }
+    // 首拉也照窗口修剪（舊後端全回時，全新裝置不必先塞滿再等下一輪才縮）。首拉前新建的（無基準線＝dirty）保留。
+    const firstCtx = windowContext(win, {
+      tables: [data.tables, localArrayOf('tables')],
+      bookings: localArrayOf('bookings'),
+      waitlist: localArrayOf('waitlist'),
+    })
+    for (const col of WINDOWED_COLLECTIONS) {
+      const docs = indexDocs(col, localArrayOf(col))
+      if (col === 'bookings' || col === 'groupReservations') forgetPruned(col, Object.keys(docs))
+      const pruned = pruneCleanOutOfWindow(col, docs, win, firstCtx)
+      if (pruned.length) {
+        if (col === 'bookings' || col === 'groupReservations') notePruned(col, pruned)
+        writeArrayOf(col, Object.values(docs))
+      }
+    }
     initialized = true
     cloudPulled = true // 🔴 推送閘門只在 applyCloudSnapshot（成功套用一次雲端快照）打開
     persistSyncState()
@@ -647,6 +739,13 @@ export function applyCloudSnapshot(data = {}) {
   // 本機舊文件會變成 dirty 被推回雲端（蓋掉別台的修改），雲端有、本機沒寫進的文件更會被
   // recordLocalDeletes 當成本機刪除 → 推送雲端刪除（修正前配額滿時實測會發生）。
   const baselineBefore = Object.fromEntries(Object.entries(lastSynced).map(([k, v]) => [k, v && typeof v === 'object' ? { ...v } : v]))
+  // 日期窗修剪用：被桌位佔用的訂位／團單取「雲端桌 ∪ 本機 dirty 桌」（＝合併後會留下的桌況，比後端只看雲端桌更寬）；
+  // 這次沒拉到桌位就用全部本機桌。顧客的引用電話取合併後的訂位／候位。
+  const localTablesNow = localArrayOf('tables')
+  const pinsTables = Array.isArray(data.tables) && data.tables.length
+    ? [data.tables, localTablesNow.filter(t => lastSynced.tables[idOf('tables', t)] !== stable(t))]
+    : [localTablesNow]
+  const mergedDocs = {}
   try {
   for (const col of DIFF_COLLECTIONS) {
     const cloudArr = data[col]
@@ -709,7 +808,29 @@ export function applyCloudSnapshot(data = {}) {
     for (const [id, doc] of Object.entries(cloudMap)) {
       if (!localMap[id] && !pendingDeletes[col].has(id)) lastSynced[col][id] = stable(doc)
     }
-    writeArrayOf(col, Object.values(merged))
+    // (a) 本機有、合併後沒有（雲端沒回、本機也沒改）→ 從本機移除的同時清掉基準線。
+    // 🔴 修既有 bug：以前只移除文件、基準線留著 → 下一次 recordLocalDeletes 當成「本機刪除」推上雲
+    //    （後端有日期窗時＝把雲端窗外的真資料刪掉；候位則整包 409）。雲端沒回不等於本機刪除。
+    const removedIds = []
+    for (const id of Object.keys(localMap)) {
+      if (!merged[id] && !pendingDeletes[col].has(id)) { delete lastSynced[col][id]; adoptedIds[col].delete(id); removedIds.push(id) }
+    }
+    // (b) 日期窗修剪：乾淨的窗外文件從本機與基準線一起拿掉（dirty 保留待推）。
+    if (WINDOWED_COLLECTIONS.includes(col)) {
+      const ctx = windowContext(win, {
+        tables: pinsTables,
+        bookings: col === 'customers' ? (mergedDocs.bookings || localArrayOf('bookings')) : [],
+        waitlist: col === 'customers' ? (mergedDocs.waitlist || localArrayOf('waitlist')) : [],
+      })
+      removedIds.push(...pruneCleanOutOfWindow(col, merged, win, ctx))
+    }
+    // 預寫：先記下這輪拿掉的 id，再寫集合（斷電在兩者之間也不會被誤判成刪除）；雲端又回來的從紀錄移除。
+    if (col === 'bookings' || col === 'groupReservations') {
+      notePruned(col, removedIds)
+      forgetPruned(col, Object.keys(merged))
+    }
+    mergedDocs[col] = Object.values(merged)
+    writeArrayOf(col, mergedDocs[col])
   }
   if (data.settings) {
     const settingsDirty = settingsFingerprint(getSettings()) !== lastSynced.settings
@@ -779,8 +900,12 @@ async function requestJson(url, options = {}) {
 
 export async function pullCloudData() {
   const generation = operationalGeneration
-  const data = await staffRequest(endpoint('adminPullData'), { method: 'GET' })
+  // 每次拉取都用「今天」重算日期窗 → 老化的文件在下一次拉取自動修剪。後端（PR1 起）只回窗內＋被桌位佔用＋
+  // 黑名單/VIP/近期引用的顧客；舊後端忽略參數、照舊全回，前端套用時一樣修剪。
+  const win = computeWindow()
+  const data = await staffRequest(`${endpoint('adminPullData')}?${windowQueryString(win)}`, { method: 'GET' })
   Object.defineProperty(data, snapshotGeneration, { value: generation })
+  Object.defineProperty(data, snapshotWindow, { value: win })
   return data
 }
 
@@ -805,11 +930,44 @@ export async function pushCloudData(dataset = localDataset(), { partial = false,
 // 刪除偵測：上次同步有、現在本機沒有的文件視為「本機已刪」。記進 pendingDeletes——
 // 在後端確認刪除之前，applyCloudSnapshot 不會把雲端仍存在的版本復原回本機（修 F-A）。
 // 回傳 { 集合: [id...] }（只含有刪除的集合）。正常推送與首拉閘門分支共用這一份邏輯。
+//
+// 🔴 本機缺資料絕不可當成雲端刪除（日期窗防線）：「基準線有、本機沒有」也可能是窗外修剪後沒能一起落地基準線
+// （寫完集合就斷電、或舊版留下的基準線）。所以除了已在待刪的照刪之外：
+//   - 候位：只清基準線、不推，舊版留下的待刪也一併放掉（候位走指令 API；後端遇到候位刪除必定整包 409 use-queue-command）。
+//   - 顧客：只清基準線、不推（介面沒有刪顧客；窗外修剪最常見）。
+//   - 訂位／團單：基準線那份已在日期窗外（且沒被桌位佔用）→ 只清基準線、不推。
+//   - 其他（窗內訂位／團單、桌位、旅行社、導遊）照原流程推刪除。
 function recordLocalDeletes(ds) {
   const deletedIds = {}
+  let win = null
+  let ctx = null
   for (const col of DIFF_COLLECTIONS) {
     const cur = indexDocs(col, ds[col])
-    const removed = Object.keys(lastSynced[col]).filter(id => !(id in cur))
+    const removed = Object.keys(lastSynced[col]).filter(id => {
+      if (id in cur) return false
+      // 候位一律不經同步刪除（連舊版留下的待刪也放掉）：後端必定整包 409，會卡死這台所有推送。
+      if (col === 'waitlist') { delete lastSynced[col][id]; pendingDeletes[col].delete(id); return false }
+      if (pendingDeletes[col].has(id)) return true
+      if (col === 'customers') { delete lastSynced[col][id]; return false }
+      if (col === 'bookings' || col === 'groupReservations') {
+        // 從雲端收進來的窗外文件被店員刪掉＝真的刪除，照推。
+        if (adoptedIds[col].has(id)) { adoptedIds[col].delete(id); return true }
+        // 拉取時被 (a)／(b) 拿掉的（預寫紀錄）＝修剪殘留，只清基準線。
+        if (wasPruned(col, id)) { delete lastSynced[col][id]; return false }
+        let base = null
+        try { base = JSON.parse(lastSynced[col][id]) } catch { base = null }
+        if (base && typeof base === 'object') {
+          if (!win) {
+            win = computeWindow()
+            // 佔桌口徑取「目前本機桌」∪「基準線上的桌」：同一輪剛清桌釋出的舊訂位／團單被刪時仍算被佔用 → 照推刪除。
+            const baseTables = Object.values(lastSynced.tables || {}).map(v => { try { return JSON.parse(v) } catch { return null } }).filter(Boolean)
+            ctx = windowContext(win, { tables: [ds.tables, baseTables] })
+          }
+          if (!keepDoc(col, base, win, ctx)) { delete lastSynced[col][id]; return false }
+        }
+      }
+      return true
+    })
     if (removed.length) {
       deletedIds[col] = removed
       removed.forEach(id => pendingDeletes[col].add(id))
@@ -1019,6 +1177,61 @@ export function discardRejectedChanges({ writes = [], deletes = [], settings = f
   persistSyncState()
 }
 
+// === 舊資料隨查（PR3 用）：把雲端查回來的單筆文件收進本機 ===
+// adoptDoc：只收不改。寫進本機集合、基準線＝這份（＝已同步、不推）。
+//   - 本機已有且 dirty（有未推送變更）→ 不覆蓋，回傳本機那份。
+//   - 本機正在刪除（待刪）→ 不收，回傳 null。
+//   ⚠️ 窗外文件收進來後是「乾淨」的，下一次拉取就會被日期窗修剪（雲端沒回 → 一併清基準線，不會變成刪除）。
+//      要長留就得改它（editOutOfWindow）或讓它進窗。
+export function adoptDoc(col, doc) {
+  if (!DIFF_COLLECTIONS.includes(col)) throw new Error(`adoptDoc: unknown collection ${col}`)
+  const id = idOf(col, doc)
+  if (!id) return null
+  if (pendingDeletes[col].has(id)) return null
+  const map = indexDocs(col, localArrayOf(col))
+  const local = map[id]
+  if (local && lastSynced[col][id] !== stable(local)) return local
+  map[id] = doc
+  let list = Object.values(map)
+  if (col === 'waitlist') list = list.sort(compareWaitlistOrder)
+  writeArrayOf(col, list)
+  lastSynced[col][id] = stable(doc)
+  if (!local) adoptedIds[col].add(id)
+  forgetPruned(col, [id])
+  persistSyncState()
+  return doc
+}
+
+// 這份文件是否在本機日期窗內（PR3 判斷「本機查不到是否要向雲端查」用）。
+export function isInLocalWindow(col, doc, now = new Date()) {
+  const win = computeWindow(now)
+  const ds = localDataset()
+  return keepDoc(col, doc, win, windowContext(win, { tables: [ds.tables], bookings: ds.bookings, waitlist: ds.waitlist }))
+}
+
+// editOutOfWindow：修改一筆窗外（本機原本沒有）的文件。先以雲端查回的版本收進本機並設基準線，
+// 再套用修改 → 文件變 dirty → 下一次 pushChangedData 以 upsert 推上去（不會被當成新建或刪除）。
+// applyFn(doc)：
+//   - 回傳物件（同 id）→ 以它作為本機新版本；
+//   - 或在裡面直接呼叫既有 service（例如 customerService.update），service 讀寫的就是剛收進來的這份。
+// 回傳本機最終版本（收不進來＝待刪中 → null）。推送確認後，若仍在窗外，會在之後的拉取被修剪。
+export function editOutOfWindow(col, fetchedDoc, applyFn) {
+  const base = adoptDoc(col, fetchedDoc)
+  if (!base) return null
+  const id = idOf(col, base)
+  const result = typeof applyFn === 'function' ? applyFn(base) : undefined
+  if (result && typeof result === 'object' && !Array.isArray(result) && idOf(col, result) === id) {
+    const map = indexDocs(col, localArrayOf(col))
+    if (stable(map[id]) !== stable(result)) {
+      map[id] = result
+      let list = Object.values(map)
+      if (col === 'waitlist') list = list.sort(compareWaitlistOrder)
+      writeArrayOf(col, list)
+    }
+  }
+  return indexDocs(col, localArrayOf(col))[id] || null
+}
+
 // 團體預排桌位原子把關（員工端，需帶 Bearer token）。回 { ok, group } 或丟出含 409 的錯誤。
 export async function groupReserveTables(group) {
   return staffRequest(endpoint('groupReserveTables'), {
@@ -1212,4 +1425,24 @@ function applyOperationalSyncAck(result, changed) {
 
 function operationalCriticalFields(col) {
   return col==='tables'?['status','currentBookingId','currentRef','seatedAt','waitlistId']:['status','assignedTableId','extraTableIds','actualArrivalTime']
+}
+
+// === 舊資料隨查（PR3）：adminQueryData 薄包裝 ===
+// kind：bookingsByPhone｜bookingById｜bookingsByRange｜groupsByRange｜customerByPhone｜customersPage｜customerStats
+// 回 { ok, kind, ... }；失敗丟出含 status／code 的錯誤（同 staffRequest），由呼叫端顯示，不可吞成空清單。
+// 只讀不寫：查回來的文件不會自動進本機（要收進本機用 adoptDoc／editOutOfWindow）。
+export function hasAuthTokenProvider() {
+  return !!_tokenProvider
+}
+export async function queryData(kind, params = {}) {
+  // 沒有登入憑證來源（本機模擬登入、測試）就不送：查詢一定要帶員工 token，不可送出匿名請求。
+  if (!_tokenProvider) {
+    const e = new Error('登入憑證暫時取不到（網路未就緒），稍後自動重試')
+    e.code = 'auth-token-unavailable'
+    throw e
+  }
+  return staffRequest(endpoint('adminQueryData'), {
+    method: 'POST',
+    body: JSON.stringify({ ...(params || {}), kind }),
+  })
 }

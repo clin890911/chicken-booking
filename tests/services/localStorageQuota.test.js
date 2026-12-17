@@ -127,6 +127,9 @@ describe('配額滿：新增訂位不可被本機儲存擋住', () => {
 })
 
 describe('配額滿：拉取（applyCloudSnapshot）不可卡住、不可污染基準線、不可變成雲端刪除', () => {
+  // 固定「今天」：fixture 的候位日（2026-12-12）不可因本機日期窗（候位往前 7 天）老化被修剪。
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-12-12T12:00:00+08:00')) })
+  afterEach(() => { vi.useRealTimers() })
   const blockBookingsWrite = () => {
     const original = localStorage.setItem.bind(localStorage)
     return vi.spyOn(localStorage, 'setItem').mockImplementation((k, v) => {
@@ -223,6 +226,43 @@ describe('配額滿：拉取（applyCloudSnapshot）不可卡住、不可污染�
     mockPushOk(calls)
     expect((await cloud.pushChangedData()).skipped).toBe(true)
     expect(calls).toEqual([])
+  })
+})
+
+describe('#222 凍結組＋日期窗修剪：資料變小後整組落地、警示解除', () => {
+  afterEach(() => { vi.useRealTimers() })
+
+  it('滿載凍結（bookings 只在記憶體）→ 時間前進、拉取修剪窗外 → 整組落地、基準線解凍、警示消失、不推刪除', async () => {
+    vi.useFakeTimers({ toFake: ['Date'] })
+    vi.setSystemTime(new Date('2026-01-10T12:00:00+08:00'))
+    cloud.applyCloudSnapshot({ bookings: [], tables: [], waitlist: [] }) // 首拉開閘
+    const pad = 'x'.repeat(2000)
+    const old = Array.from({ length: 40 }, (_, i) => ({ id: `old${i}`, name: `舊客${i}`, date: '2026-01-08', timeSlot: '12:00', note: pad }))
+    installQuota(60_000)
+
+    // 一月時這 40 筆都在窗內 → 寫不進 → 同步資料整組凍結在記憶體
+    cloud.applyCloudSnapshot({ bookings: old, tables: [], waitlist: [] })
+    expect(cloud.isSyncPersistDegraded()).toBe(true)
+    expect(localStore.memoryOnlyKeys()).toContain(BOOKINGS_KEY)
+    expect(JSON.parse(localStorage.getItem(BOOKINGS_KEY))).toEqual([])
+
+    // 十二月：同一份（舊後端全回）＋一筆新訂位 → 修剪後變小 → 整組落地
+    vi.setSystemTime(new Date('2026-12-17T12:00:00+08:00'))
+    const fresh = { id: 'new1', name: '新客', date: '2026-12-18', timeSlot: '18:00' }
+    cloud.applyCloudSnapshot({ bookings: [...old, fresh], tables: [], waitlist: [{ id: 'w1', takenAt: '2026-12-17T02:00:00.000Z' }] })
+    expect(localStore.memoryOnlyKeys()).toEqual([])
+    expect(cloud.isSyncPersistDegraded()).toBe(false)
+    expect(cloud.getLocalPersistIssue()).toBeNull()
+    expect(JSON.parse(localStorage.getItem(BOOKINGS_KEY)).map(b => b.id)).toEqual(['new1'])
+    expect(JSON.parse(localStorage.getItem('chicken_waitlist_v1')).map(w => w.id)).toEqual(['w1'])
+    expect(Object.keys(persisted().lastSynced.bookings)).toEqual(['new1'])
+
+    // 重新整理後也不會把被修剪的 40 筆當成本機刪除
+    await loadModules()
+    const calls = []
+    mockPushOk(calls)
+    await cloud.pushChangedData()
+    expect(calls.filter(c => c.dataset.deletedIds)).toEqual([])
   })
 })
 

@@ -86,7 +86,7 @@ function createFakeBackend(role, cloud) {
   const respond = (status, body) => ({ ok: status >= 200 && status < 300, status, json: async () => clone(body) })
 
   async function fetchImpl(url, options = {}) {
-    const name = url.slice(FAKE_BASE.length + 1)
+    const name = url.slice(FAKE_BASE.length + 1).split('?')[0] // adminPullData 帶日期窗 query string
     if (name === 'adminHandoff' && (!options.method || options.method === 'GET')) return respond(200, {ok:true,items:[]})
     if (name === 'adminPullData') {
       log.pulls.push({ failed: state.pullFails })

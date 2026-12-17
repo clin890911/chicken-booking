@@ -11,6 +11,7 @@ import { splitFields, normalizeSplit, forcedChildNotes } from '../utils/partySpl
 import { squeezeSeats } from '../utils/capacity'
 import { formatAttribution } from '../utils/adAttribution'
 import * as localStore from './localStore'
+import { adoptFetchedCustomer } from './remoteHistory'
 
 const STORAGE_KEY = 'chicken_bookings_v1'
 const NOSHOW_KEY = 'chicken_noshow_v1'
@@ -158,6 +159,9 @@ export function create(data) {
 
   // upsert 到 customers（自動建立顧客檔）
   if (booking.phone) {
+    // 本機日期窗外的老顧客：帶檔時從雲端查到過 → 先收進本機，upsert 才會更新既有顧客檔，
+    // 不會另建一份空白顧客檔推上去蓋掉黑名單／備註／過敏（見 services/remoteHistory）。
+    adoptFetchedCustomer(booking.phone)
     customerService.upsert({
       phone: booking.phone,
       name: booking.name,
