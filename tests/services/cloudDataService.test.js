@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeEach, afterEach, vi } from 'vitest'
 import { INITIAL_TABLES } from '../../src/data/tables'
 
 // ⚠️ cloudDataService 的同步基準線（lastSynced / initialized / pendingDeletes）是
@@ -494,6 +494,9 @@ describe('雲端請求逾時', () => {
 // operationalCommands.js protectQueueUpsert）。修補前：前端不推進基準線、拉取保留本機舊 queueVersion
 // → 每輪都 409 → 這台的訂位／桌位也永遠上不了雲（基準線落地，重新整理也救不回）。
 describe('候位 409 衝突自癒（R3）', () => {
+  // 固定「今天」在 fixture 的日子：本機日期窗（候位往前 7 天）不可把 fixture 當成窗外修剪掉。
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-10-09T12:00:00+08:00')) })
+  afterEach(() => { vi.useRealTimers() })
   const WAITLIST = 'chicken_waitlist_v1'
   const BOOKINGS = 'chicken_bookings_v1'
   const TABLES = 'chicken_tables_v3'
