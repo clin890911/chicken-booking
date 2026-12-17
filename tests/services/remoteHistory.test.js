@@ -126,10 +126,11 @@ describe('範圍切段與匯出路由', () => {
   })
 
   it('monthRemotePlan：窗外月份才查（散客、團單各自的窗口）', () => {
-    expect(remote.monthRemotePlan('2026-12', NOW)).toEqual({ bookings: { from: '2026-12-01', to: '2026-12-31' }, groups: null })
+    // 當月只查窗口之前那段（12-01～12-02），不整月重查（未來訂位本機本來就有）
+    expect(remote.monthRemotePlan('2026-12', NOW)).toEqual({ bookings: { from: '2026-12-01', to: '2026-12-02' }, groups: null })
     expect(remote.monthRemotePlan('2027-01', NOW)).toEqual({ bookings: null, groups: null })
     expect(remote.monthRemotePlan('2026-09', NOW)).toEqual({
-      bookings: { from: '2026-09-01', to: '2026-09-30' }, groups: { from: '2026-09-01', to: '2026-09-30' },
+      bookings: { from: '2026-09-01', to: '2026-09-30' }, groups: { from: '2026-09-01', to: '2026-09-17' },
     })
     expect(remote.monthRemotePlan('2026-02', NOW).bookings.to).toBe('2026-02-28')
   })

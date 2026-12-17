@@ -716,6 +716,7 @@ export function applyCloudSnapshot(data = {}) {
     })
     for (const col of WINDOWED_COLLECTIONS) {
       const docs = indexDocs(col, localArrayOf(col))
+      if (col === 'bookings' || col === 'groupReservations') forgetPruned(col, Object.keys(docs))
       const pruned = pruneCleanOutOfWindow(col, docs, win, firstCtx)
       if (pruned.length) {
         if (col === 'bookings' || col === 'groupReservations') notePruned(col, pruned)

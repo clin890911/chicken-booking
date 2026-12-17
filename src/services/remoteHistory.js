@@ -172,14 +172,20 @@ export function exportRemotePlan({ type, dateFrom, dateTo, now = new Date() }) {
 }
 
 // === 月曆：某月是否在本機窗外（整月或部分） ===
-// month：'YYYY-MM'。回 { bookings: {from,to}|null, groups: {from,to}|null }：要向雲端查的日期段（整月）。
+// month：'YYYY-MM'。回 { bookings: {from,to}|null, groups: {from,to}|null }：要向雲端查的日期段（該月落在本機窗口之前的部分）。
 export function monthRemotePlan(month, now = new Date()) {
   const win = computeWindow(now)
   const [y, m] = month.split('-').map(Number)
   const from = `${month}-01`
   const to = new Date(Date.UTC(y, m, 0)).toISOString().slice(0, 10)
+  // 只查「窗口之前」那一段：窗內（含未來）本機本來就有，整月重查會多讀上千筆、還把本機剛刪／別台剛建的顯示成唯讀卡。
+  const clip = start => {
+    const last = addDays(start, -1)
+    const end = to < last ? to : last
+    return from <= end ? { from, to: end } : null
+  }
   return {
-    bookings: from < win.bookings ? { from, to } : null,
-    groups: from < win.groupReservations ? { from, to } : null,
+    bookings: clip(win.bookings),
+    groups: clip(win.groupReservations),
   }
 }
