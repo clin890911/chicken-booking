@@ -21,6 +21,27 @@ export function isAssetUrl(s) {
   return typeof s === 'string' && ASSET_URL_RE.test(s)
 }
 
+// 客人端首頁廣告輪播的公開投影（publicStoreSettings 用）。
+// 只放圖片是資產網址的項目：舊 base64（data:）不下發，避免公開回應動輒數 MB；
+// 只回顯示需要的欄位（id/image/title/subtitle），其餘欄位一律不外流。
+export const PUBLIC_BANNER_MAX = 12
+const clipText = (v, n) => (typeof v === 'string' ? v.slice(0, n) : '')
+export function publicHeroBanners(banners) {
+  if (!Array.isArray(banners)) return []
+  const out = []
+  for (const b of banners) {
+    if (!b || typeof b !== 'object' || !isAssetUrl(b.image)) continue
+    out.push({
+      id: clipText(b.id, 80) || b.image.slice(-16),
+      image: b.image,
+      title: clipText(b.title, 80),
+      subtitle: clipText(b.subtitle, 120),
+    })
+    if (out.length >= PUBLIC_BANNER_MAX) break
+  }
+  return out
+}
+
 export function assetUrl(base, id) {
   return `${String(base || '').replace(/\/+$/, '')}/siteAsset?id=${id}`
 }
