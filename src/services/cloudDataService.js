@@ -1027,6 +1027,19 @@ export async function groupReserveTables(group) {
   })
 }
 
+// 上傳站點圖片資產（首頁廣告圖／桌位底圖；需 settings.update）。payload 形狀由 assetService 組，這裡只負責帶員工 token 送出。
+export async function adminUploadAsset(payload) {
+  return staffRequest(endpoint('adminUploadAsset'), {
+    method: 'POST',
+    body: JSON.stringify(payload || {}),
+  })
+}
+
+// 公開讀取網址（後端只回 id 時用來組網址）。
+export function siteAssetUrlFor(id) {
+  return `${endpoint('siteAsset')}?id=${encodeURIComponent(id)}`
+}
+
 // 員工身分查詢（登入流程用）：可帶明確 token（AuthContext 在 BookingContext 注入
 // token provider 之前就要呼叫，不能依賴 authHeader 的注入時序）。
 export async function staffWhoAmI(token) {
