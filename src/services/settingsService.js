@@ -1,5 +1,6 @@
 import { FIXTURES, DEFAULT_ZONES, DEFAULT_BACKGROUND_IMAGES } from '../data/tables'
 import * as localStore from './localStore'
+import { isDataImageUrl, isSiteAssetUrl } from '../utils/siteAsset'
 
 const STORAGE_KEY = 'chicken_settings_v1'
 
@@ -142,7 +143,8 @@ function normalizeFloorPlan(fp) {
     : []
   for (const floor of FP_FLOORS) {
     const bg = src.backgroundImages?.[floor]
-    out.backgroundImages[floor] = (bg && typeof bg === 'object' && typeof bg.url === 'string' && bg.url.startsWith('data:image/'))
+    // 底圖可為舊的內嵌 data:image/（仍可顯示、不強制搬移）或上傳後的站點資產網址（utils/siteAsset，與後端成對）。
+    out.backgroundImages[floor] = (bg && typeof bg === 'object' && (isDataImageUrl(bg.url) || isSiteAssetUrl(bg.url)))
       ? { url: bg.url, opacity: Math.min(1, Math.max(0.05, Number(bg.opacity) || 0.4)), x: Number(bg.x) || 0, y: Number(bg.y) || 0, w: Number(bg.w) || 0, h: Number(bg.h) || 0 }
       : null
   }

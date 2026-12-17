@@ -28,6 +28,9 @@ import { CLOSURE_SETTING_KEYS, isClosureSettingKey, settingsWriteScope } from '.
 import { describeClosureConflicts } from '../../utils/closuresMerge'
 import { useOpaqueMode } from '../../utils/opaqueMode'
 import { useDeviceFlag, HIDE_ARRIVAL_STRIP_KEY } from '../../utils/devicePrefs'
+import { compressAndUpload } from '../../services/assetService'
+import { dataUrlToBlob } from '../../utils/imageCompress'
+import { findInlineImages, applyMigratedUrls, convertInlineImages } from '../../utils/settingsImageMigration'
 
 // 預設值（與 settingsService 的 DEFAULT 對齊，僅供 UI 對比顯示用）
 const SETTINGS_DEFAULTS = {
@@ -354,18 +357,32 @@ export default function SettingsView({ onOpenCustomer }) {
       setSaving(false)
     }
   }
+  // 首頁廣告圖：壓縮後上傳雲端，settings 只存網址（不再把 base64 塞進設定、撐爆平板本機儲存）。
+  // 單張失敗只跳提示、不加入；其他張照常加入。
+  const [bannerUploading, setBannerUploading] = useState(0)
   const handleBannerFiles = async (files) => {
     const list = Array.from(files || [])
     if (list.length === 0) return
+    setBannerUploading(list.length)
+    const added = []
+    const errors = []
     try {
-      const images = await Promise.all(list.map(file => readBannerFile(file)))
-      setForm(f => ({ ...f, heroBanners: [...(f.heroBanners || []), ...images] }))
-      // 壓縮提示：dataURL base64 約比原檔大 1/3，過大會拖慢首頁載入
-      const heavy = images.filter(im => (im.image?.length || 0) > 900_000).length
-      if (heavy) toast.info(`已新增 ${images.length} 張；其中 ${heavy} 張偏大，建議先壓到 500KB 以內加快首頁載入`)
-    } catch (err) {
-      toast.error(err.message || '圖片讀取失敗')
+      for (const file of list) {
+        try {
+          if (file.size > MAX_BANNER_SOURCE_BYTES) throw new Error('原始檔超過 20MB')
+          const { url } = await compressAndUpload(file, 'banner')
+          added.push(makeBanner(file, url))
+        } catch (err) {
+          errors.push(`${file.name}：${err.message || '上傳失敗'}`)
+        }
+        setBannerUploading(n => Math.max(0, n - 1))
+      }
+    } finally {
+      setBannerUploading(0)
     }
+    if (added.length) setForm(f => ({ ...f, heroBanners: [...(f.heroBanners || []), ...added] }))
+    if (errors.length) toast.error(`${errors.length} 張圖片未加入：${errors.join('；')}`)
+    else if (added.length) toast.success(`已上傳 ${added.length} 張，按「儲存」後生效`)
   }
   const removeBanner = async (id) => {
     if (!(await confirm('確定刪除這張首頁廣告？', { title: '刪除廣告', confirmLabel: '刪除' }))) return
@@ -819,13 +836,16 @@ export default function SettingsView({ onOpenCustomer }) {
         <div className="space-y-4">
           <label className="flex cursor-pointer flex-col items-center justify-center rounded-xl border-2 border-dashed border-chicken-brown/15 bg-white px-4 py-8 text-center transition hover:border-chicken-red/40">
             <span className="text-sm font-bold text-chicken-brown">上傳橫式照片</span>
-            <span className="mt-1 text-xs text-chicken-brown/55">建議 16:9 或 2:1、單張小於 2MB（越小越快，建議壓到 500KB 內）、支援多選</span>
+            <span className="mt-1 text-xs text-chicken-brown/55">
+              {bannerUploading > 0 ? `上傳中…（剩 ${bannerUploading} 張）` : '建議 16:9 或 2:1、支援多選；上傳時會自動壓縮'}
+            </span>
             <input
               type="file"
               accept="image/*"
               multiple
               className="hidden"
-              onChange={e => handleBannerFiles(e.target.files)}
+              disabled={bannerUploading > 0}
+              onChange={e => { handleBannerFiles(e.target.files); e.target.value = '' }}
             />
           </label>
 
@@ -849,6 +869,16 @@ export default function SettingsView({ onOpenCustomer }) {
                 ))}
               </Reorder.Group>
             </>
+          )}
+          {canEditSettings && (
+            <InlineImageMigration
+              settings={settings}
+              isDirty={isDirty}
+              updateSettings={updateSettings}
+              flushCloudNow={flushCloudNow}
+              usingFirebase={usingFirebase}
+              onSaved={setForm}
+            />
           )}
         </div>
       </SettingsSection>
@@ -1225,22 +1255,93 @@ export default function SettingsView({ onOpenCustomer }) {
   )
 }
 
-function readBannerFile(file) {
-  return new Promise((resolve, reject) => {
-    if (file.size > 2 * 1024 * 1024) {
-      reject(new Error(`${file.name} 超過 2MB`))
+// 「搬移舊圖片」：把仍以 base64 存在設定內的首頁廣告圖／桌位底圖壓縮上傳成雲端網址，一次存檔。
+// 舊圖不搬也照常顯示；只有店長（settings.update）看得到。
+// 🔴 以「已存的 settings」為準、表單有未儲存變更時不做：否則表單 rebase 會保留表單裡的舊 data: 圖，
+// 下次存檔又把網址蓋回 base64。存檔走一般 updateSettings → flushCloudNow 推送路徑（基準線形狀不變）。
+function InlineImageMigration({ settings, isDirty, updateSettings, flushCloudNow, usingFirebase, onSaved }) {
+  const toast = useToast()
+  const confirm = useConfirm()
+  const [progress, setProgress] = useState(null) // { done, total } | null
+  const [result, setResult] = useState('')
+  const latestRef = useRef(settings)
+  latestRef.current = settings
+  const items = useMemo(() => findInlineImages(settings), [settings])
+  if (items.length === 0 && !progress && !result) return null
+
+  const run = async () => {
+    if (isDirty) {
+      toast.error('請先儲存或還原目前的設定變更，再搬移舊圖片')
       return
     }
-    const reader = new FileReader()
-    reader.onload = () => resolve({
-      id: crypto.randomUUID?.() || `${Date.now()}-${file.name}`,
-      title: file.name.replace(/\.[^.]+$/, ''),
-      subtitle: '雞王涮涮鍋',
-      image: reader.result,
-    })
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
+    const ok = await confirm(
+      `將把 ${items.length} 張仍存在設定內的圖片壓縮後上傳雲端，設定只留圖片網址（可減少平板儲存空間）。\n\n搬移前請確認店內每台平板都已更新到最新版：舊版畫面會把網址底圖當成無效而清掉。`,
+      { title: '搬移舊圖片', confirmLabel: '開始搬移' }
+    )
+    if (!ok) return
+    setResult('')
+    setProgress({ done: 0, total: items.length })
+    try {
+      const { urlsByKey, failed } = await convertInlineImages(
+        items,
+        async (dataUrl, kind) => (await compressAndUpload(dataUrlToBlob(dataUrl), kind)).url,
+        setProgress,
+      )
+      const { patch, replaced } = applyMigratedUrls(latestRef.current, items, urlsByKey)
+      if (replaced > 0) {
+        updateSettings(patch)
+        // 搬移期間表單可能又被改過：只把表單裡同一張舊圖換成網址，不整份覆寫（保留店員剛改的其他欄位）
+        onSaved?.(prev => ({ ...prev, ...applyMigratedUrls(prev, items, urlsByKey).patch }))
+      }
+      const failMsg = failed.length ? `；${failed.length} 張失敗（${failed[0].error}）` : ''
+      if (replaced === 0) {
+        setResult(`沒有圖片搬移成功${failMsg}`)
+        toast.error(`搬移失敗${failMsg}`)
+        return
+      }
+      if (!usingFirebase) {
+        setResult(`已搬移 ${replaced} 張（本機模式）${failMsg}`)
+        toast.success(`已搬移 ${replaced} 張`)
+        return
+      }
+      const r = await flushCloudNow()
+      if (r.ok) {
+        setResult(`已搬移 ${replaced} 張並同步雲端${failMsg}`)
+        if (failed.length) toast.warning(`已搬移 ${replaced} 張${failMsg}`)
+        else toast.success(`已搬移 ${replaced} 張並同步雲端`)
+      } else {
+        setResult(`已搬移 ${replaced} 張，但雲端同步失敗：${r.error || '請按「重試同步」'}${failMsg}`)
+        toast.error(`本機已更新，但雲端同步失敗：${r.error || '請按「重試同步」'}`)
+      }
+    } finally {
+      setProgress(null)
+    }
+  }
+
+  return (
+    <div className="rounded-xl border border-chicken-brown/10 bg-chicken-brown/5 px-4 py-3 space-y-2">
+      <div className="text-xs text-chicken-brown/70">
+        舊版上傳的首頁廣告圖／桌位底圖直接存在設定內，會佔用平板儲存空間。搬移後改存雲端、設定只留網址；不搬也能照常顯示。
+      </div>
+      {items.length > 0 && (
+        <Button type="button" variant="secondary" className="w-full" onClick={run} disabled={!!progress}>
+          {progress ? `搬移中…（${progress.done}/${progress.total}）` : `搬移舊圖片（${items.length} 張仍存在設定內）`}
+        </Button>
+      )}
+      {result && <div className="text-xs font-bold text-chicken-brown" role="status">{result}</div>}
+    </div>
+  )
+}
+
+const MAX_BANNER_SOURCE_BYTES = 20 * 1024 * 1024
+
+function makeBanner(file, url) {
+  return {
+    id: crypto.randomUUID?.() || `${Date.now()}-${file.name}`,
+    title: file.name.replace(/\.[^.]+$/, ''),
+    subtitle: '雞王涮涮鍋',
+    image: url,
+  }
 }
 
 // 這台裝置的顯示：Liquid Glass「不透明模式」開關（每台裝置自己記，見 utils/opaqueMode）。
