@@ -136,7 +136,9 @@ function HeroCarousel({ banners }) {
     return () => window.clearInterval(id)
   }, [slides.length])
 
-  const slide = slides[active] || slides[0]
+  // 輪播張數變動（公開資料晚到替換本機）時 active 可能超出範圍：統一取模，圓點與圖一致。
+  const current = slides.length ? active % slides.length : 0
+  const slide = slides[current] || slides[0]
 
   return (
     <div className="surface overflow-hidden">
@@ -172,7 +174,7 @@ function HeroCarousel({ banners }) {
             <button
               key={s.id || s.image || i}
               onClick={() => setActive(i)}
-              className={`h-2 rounded-full transition-all ${i === active ? 'w-7 bg-chicken-red' : 'w-2 bg-chicken-brown/20'}`}
+              className={`h-2 rounded-full transition-all ${i === current ? 'w-7 bg-chicken-red' : 'w-2 bg-chicken-brown/20'}`}
               aria-label={`切換到第 ${i + 1} 張廣告`}
             />
           ))}
