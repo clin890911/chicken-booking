@@ -7,10 +7,13 @@ import { Modal, Input, Textarea, Button, EmptyState } from '../../ui'
 import AgencyDetailModal from './AgencyDetailModal'
 import GlyphText from '../../ui/GlyphText'
 import { Flag } from 'lucide-react'
+import { useCloudQueryAllowed } from '../../../hooks/useCloudHistory'
+import { fetchGroupsRange, invalidateRemote, mergeById, queryErrorMessage, HISTORY_EPOCH } from '../../../services/remoteHistory'
+import { computeWindow, addDays } from '../../../utils/syncWindow'
 
 // 旅行社 / 導遊名冊 + 即時彙算歷史 + 貢獻排名（依業績）
 export default function AgencyDirectoryView({ onGoPlanning }) {
-  const { agencies, guides, groupReservations, addAgency, updateAgency, archiveAgency, addGuide, updateGuide, archiveGuide } = useBooking()
+  const { agencies, guides, groupReservations: localGroups, addAgency, updateAgency, archiveAgency, addGuide, updateGuide, archiveGuide } = useBooking()
   const { can } = useAuth()
   const toast = useToast()
   const editable = can('agency.manage')
@@ -19,6 +22,25 @@ export default function AgencyDirectoryView({ onGoPlanning }) {
   const [detail, setDetail] = useState(null) // { agency, rank }
   const [agencyModal, setAgencyModal] = useState(null) // { mode:'add'|'edit', data }
   const [guideModal, setGuideModal] = useState(null)    // { agencyId, data }
+
+  // 本機只留近 90 天起的團單（日期窗）：累計預設只算近 90 天；「載入全部歷史」向雲端補查更早的團單。
+  const cloudOk = useCloudQueryAllowed('group.read')
+  const [full, setFull] = useState({ loading: false, error: '', items: null })
+  const loadAll = async () => {
+    const to = addDays(computeWindow().groupReservations, -1)
+    setFull({ loading: true, error: '', items: null })
+    try {
+      const r = await fetchGroupsRange(HISTORY_EPOCH, to)
+      setFull({ loading: false, error: '', items: r.items, truncated: r.truncated })
+    } catch (err) {
+      invalidateRemote('groupsByRange:')
+      setFull({ loading: false, error: queryErrorMessage(err), items: null })
+    }
+  }
+  const groupReservations = useMemo(
+    () => (full.items?.length ? mergeById(localGroups, full.items) : localGroups),
+    [localGroups, full.items])
+  const scopeLabel = !cloudOk ? '' : full.items ? '全部歷史' : '近 90 天'
 
   // 即時彙算每家旅行社（排除取消團；一律用 agencyId 關聯）
   const statsByAgency = useMemo(() => {
@@ -76,6 +98,24 @@ export default function AgencyDirectoryView({ onGoPlanning }) {
         )}
       </div>
 
+      {cloudOk && (
+        <div className={`flex items-center gap-2 flex-wrap rounded-xl px-3 py-2 text-xs ${full.error ? 'bg-chicken-red/10 text-chicken-red font-bold' : 'bg-chicken-brown/5 text-chicken-brown/70'}`}
+          role={full.error ? 'alert' : undefined}>
+          <span>
+            {full.items
+              ? `來訪／累計／業績為全部歷史（${HISTORY_EPOCH} 起）${full.truncated ? '・資料量達上限，可能不完整' : ''}`
+              : full.loading ? '正在向雲端載入全部團單歷史…'
+                : full.error ? `全部歷史載入失敗：${full.error}（目前只算近 90 天）`
+                  : '來訪／累計／業績只算近 90 天（本機只保留近期團單）'}
+          </span>
+          {!full.items && !full.loading && (
+            <button type="button" onClick={loadAll} className="ml-auto px-3 min-h-[36px] rounded-lg bg-white border border-chicken-brown/15 font-bold text-chicken-brown">
+              {full.error ? '重試' : '載入更早團單'}
+            </button>
+          )}
+        </div>
+      )}
+
       {visibleAgencies.length === 0 ? (
         <EmptyState icon="building" title="尚無旅行社" hint={editable ? '點右上「新增旅行社」建立名冊' : ''} />
       ) : (
@@ -105,6 +145,7 @@ export default function AgencyDirectoryView({ onGoPlanning }) {
               </div>
 
               <div className="mt-2 flex flex-wrap gap-1.5 text-[11px] font-bold">
+                {scopeLabel && <span className="px-2 py-0.5 rounded-full border border-chicken-brown/15 text-chicken-brown/60">{scopeLabel}</span>}
                 <span className="px-2 py-0.5 rounded-full bg-chicken-brown/10 text-chicken-brown">來訪 {s.visits} 團</span>
                 <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-700">累計 {s.totalGuests} 人</span>
                 <span className="px-2 py-0.5 rounded-full bg-chicken-green/15 text-chicken-green">業績 ${s.totalSpend.toLocaleString()}</span>

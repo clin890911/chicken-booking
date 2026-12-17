@@ -1425,3 +1425,23 @@ function applyOperationalSyncAck(result, changed) {
 function operationalCriticalFields(col) {
   return col==='tables'?['status','currentBookingId','currentRef','seatedAt','waitlistId']:['status','assignedTableId','extraTableIds','actualArrivalTime']
 }
+
+// === 舊資料隨查（PR3）：adminQueryData 薄包裝 ===
+// kind：bookingsByPhone｜bookingById｜bookingsByRange｜groupsByRange｜customerByPhone｜customersPage｜customerStats
+// 回 { ok, kind, ... }；失敗丟出含 status／code 的錯誤（同 staffRequest），由呼叫端顯示，不可吞成空清單。
+// 只讀不寫：查回來的文件不會自動進本機（要收進本機用 adoptDoc／editOutOfWindow）。
+export function hasAuthTokenProvider() {
+  return !!_tokenProvider
+}
+export async function queryData(kind, params = {}) {
+  // 沒有登入憑證來源（本機模擬登入、測試）就不送：查詢一定要帶員工 token，不可送出匿名請求。
+  if (!_tokenProvider) {
+    const e = new Error('登入憑證暫時取不到（網路未就緒），稍後自動重試')
+    e.code = 'auth-token-unavailable'
+    throw e
+  }
+  return staffRequest(endpoint('adminQueryData'), {
+    method: 'POST',
+    body: JSON.stringify({ ...(params || {}), kind }),
+  })
+}

@@ -1,4 +1,4 @@
-import { useState, useMemo, useEffect, useRef } from 'react'
+import { useState, useEffect, useRef } from 'react'
 import { Modal, Input } from '../../ui'
 import PartySizeField from '../PartySizeField'
 import { normalizeSplit } from '../../../utils/partySplit'
@@ -6,7 +6,8 @@ import { useToast } from '../../ui/Toast'
 import TimeSlotPicker from '../../booking/TimeSlotPicker'
 import { useBooking } from '../../../contexts/BookingContext'
 import { useAuth } from '../../../contexts/AuthContext'
-import * as customerService from '../../../services/customerService'
+import { useCustomerLookup } from '../../../hooks/useCloudHistory'
+import { CloudLookupNote } from '../ReturningGuestBadges'
 import { getNoshowCount } from '../../../services/bookingService'
 import { dayLabel } from '../../../utils/timeSlots'
 
@@ -29,13 +30,10 @@ export default function AddWalkinModal({ open, onClose, date, onCreated }) {
   const slotRef = useRef(null)
 
   // 顧客自動帶入（電話為先導鍵，與訂位新增同邏輯）
-  const matchedCustomer = useMemo(() => {
-    if (phone.length < 4) return null
-    const c = customerService.getByPhone(phone)
-    if (c) return c
-    const matches = customerService.search(phone)
-    return matches.length === 1 ? matches[0] : null
-  }, [phone])
+  // 本機（日期窗內）找不到、電話滿 8 碼 → 向雲端查老顧客檔（見 hooks/useCloudHistory）。
+  // 雲端查到的顧客在建立訂位時由 bookingService.create 收進本機，不會另建空白顧客檔。
+  const customerLookup = useCustomerLookup(phone)
+  const matchedCustomer = customerLookup.customer
   const noshowCount = phone ? getNoshowCount(phone) : 0
 
   useEffect(() => {
@@ -135,8 +133,12 @@ export default function AddWalkinModal({ open, onClose, date, onCreated }) {
               {noshowCount > 0 && (
                 <span className="px-2.5 py-1 bg-chicken-red text-white rounded-full font-bold">no-show ×{noshowCount}</span>
               )}
+              {matchedCustomer?.blacklisted && (
+                <span className="px-2.5 py-1 bg-chicken-red text-white rounded-full font-bold">黑名單{matchedCustomer.blacklistReason ? `：${matchedCustomer.blacklistReason}` : ''}</span>
+              )}
             </div>
           )}
+          <CloudLookupNote lookup={customerLookup} />
         </div>
         <div ref={nameRef}>
         <Input label="姓名" value={name} onChange={e => setName(e.target.value)} placeholder="王小姐"
