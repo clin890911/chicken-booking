@@ -49,7 +49,21 @@ describe('mergeCustomerUpsert：本機新建撞雲端舊檔', () => {
     expect(out.blacklisted).toBe(false)
     expect(out.vipTier).toBe('none')
     expect(out.visits).toBe(2)
-    expect(out.createdAt).toBe('2026-12-17T04:00:00.000Z')
+    expect('createdAt' in out).toBe(false)
+  })
+
+  it('雲端無 createdAt 或較晚：沿用雲端／不寫；同一台下次拉取前再推一次仍判成撞舊檔，黑名單不被洗掉', () => {
+    const later = mergeCustomerUpsert(localNew(), { ...cloud(), createdAt: '2026-12-31T00:00:00.000Z' })
+    expect(later.createdAt).toBe('2026-12-31T00:00:00.000Z')
+    const { createdAt: _drop, ...noCreated } = cloud()
+    const first = mergeCustomerUpsert(localNew(), noCreated)
+    expect('createdAt' in first).toBe(false)
+    const cloudAfter = { ...noCreated, ...first } // merge:true 寫入後的雲端
+    expect(isLocalNewCollision(localNew(), cloudAfter)).toBe(true)
+    const second = mergeCustomerUpsert(localNew(), cloudAfter)
+    expect(second.blacklisted).toBe(true)
+    expect(second.notes).toBe('不吃辣')
+    expect(second.visits).toBe(8)
   })
 
   it('本機通稱不覆蓋雲端真名', () => {

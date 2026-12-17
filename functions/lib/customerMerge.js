@@ -47,7 +47,9 @@ export function mergeCustomerUpsert(incoming, existing) {
     : (incoming.blacklisted === true ? (incoming.blacklistReason ?? '') : (existing.blacklistReason ?? incoming.blacklistReason))
   const cloudVip = typeof existing.vipTier === 'string' && existing.vipTier && existing.vipTier !== 'none'
   const lastVisit = [existing.lastVisit, incoming.lastVisit].filter(v => typeof v === 'string' && v).sort().pop()
-  const createdAt = [existing.createdAt, incoming.createdAt].filter(v => typeof v === 'string' && v).sort()[0]
+  // 🔴 createdAt 一律沿用雲端；雲端沒有（線上訂位建的顧客檔不寫 createdAt）就整欄不寫。
+  // 若改寫成本機值，同一台在下次拉取前再推一次就不再被判成撞舊檔 → 走一般 upsert 把黑名單/備註洗掉。
+  const cloudCreatedAt = typeof existing.createdAt === 'string' && existing.createdAt ? existing.createdAt : undefined
 
   const out = {
     ...incoming,
@@ -58,7 +60,6 @@ export function mergeCustomerUpsert(incoming, existing) {
     blacklisted,
     vipTier: cloudVip ? existing.vipTier : (incoming.vipTier ?? existing.vipTier ?? 'none'),
     archived: typeof existing.archived === 'boolean' ? existing.archived : (incoming.archived ?? false),
-    createdAt,
     source: nonEmpty(existing.source) ? existing.source : incoming.source,
     totalSpend: Number.isFinite(Number(existing.totalSpend)) && existing.totalSpend !== null && existing.totalSpend !== undefined
       ? Number(existing.totalSpend) : num(incoming.totalSpend),
@@ -69,6 +70,8 @@ export function mergeCustomerUpsert(incoming, existing) {
   if (blacklistReason !== undefined) out.blacklistReason = blacklistReason
   else delete out.blacklistReason
   if (lastVisit) out.lastVisit = lastVisit
+  if (cloudCreatedAt) out.createdAt = cloudCreatedAt
+  else delete out.createdAt
   if (out.source === undefined) delete out.source
   return out
 }
