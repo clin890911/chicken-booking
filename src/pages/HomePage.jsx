@@ -3,10 +3,32 @@ import { useEffect, useMemo, useState } from 'react'
 import { motion } from 'framer-motion'
 import { CalendarCheck, Clock, MapPin, Phone, Search, ShieldCheck, Utensils } from 'lucide-react'
 import { useBooking } from '../contexts/BookingContext'
+import { guestGetAvailability } from '../services/cloudDataService'
+
+// 首頁廣告：客人（未登入）拿不到 Firestore settings，本機 settings.heroBanners 只有登入過後台的平板才有。
+// 改向後端公開設定（guestGetAvailability 不帶日期＝只回 settings）取；後端只下發資產網址項目。
+// 公開資料有內容就用它；抓取失敗、舊後端沒這欄、或後端回空（例如舊 base64 圖尚未搬移）→ 退回本機 settings。
+export function pickHeroBanners(publicBanners, localBanners) {
+  if (Array.isArray(publicBanners) && publicBanners.length > 0) return publicBanners
+  return Array.isArray(localBanners) ? localBanners : []
+}
+
+function usePublicHeroBanners() {
+  const [banners, setBanners] = useState(null)
+  useEffect(() => {
+    let alive = true
+    guestGetAvailability()
+      .then(res => { if (alive && Array.isArray(res?.settings?.heroBanners)) setBanners(res.settings.heroBanners) })
+      .catch(() => {})
+    return () => { alive = false }
+  }, [])
+  return banners
+}
 
 export default function HomePage() {
   const { settings } = useBooking()
-  const banners = settings.heroBanners || []
+  const publicBanners = usePublicHeroBanners()
+  const banners = pickHeroBanners(publicBanners, settings.heroBanners)
   const diningDuration = Number(settings.diningDurationMin) || 90
   const cleanupBuffer = Number(settings.cleanupBufferMin) || 10
   const info = [
