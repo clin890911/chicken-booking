@@ -10,7 +10,7 @@ import { commitOrdinaryBulk, readOperationalUpdates } from './lib/operationalBul
 import { parseWindowParams, hasAnyWindow, loadSyncCollections } from './lib/syncWindow.js'
 import { mergeCustomerUpsert, isLocalNewCollision } from './lib/customerMerge.js'
 import { createAdminQueryHandler } from './lib/adminQuery.js'
-import { createUploadAssetHandler, createSiteAssetHandler } from './lib/siteAssets.js'
+import { createUploadAssetHandler, createSiteAssetHandler, publicHeroBanners } from './lib/siteAssets.js'
 import crypto from 'node:crypto'
 import { initializeApp } from 'firebase-admin/app'
 import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore'
@@ -2373,6 +2373,9 @@ function publicStoreSettings(settings = {}) {
     // settings、本機預設永遠是關，必須由公開設定下發才會在客人裝置生效。
     lineUseLiff: settings.lineUseLiff === true,
     lineLiffId: settings.lineLiffId,
+    // 首頁廣告輪播：客人（未登入）拿不到 Firestore settings，必須由公開設定下發。
+    // 只放資產網址項目（base64 舊圖不下發，店長按「搬移舊圖片」後才會出現）。
+    heroBanners: publicHeroBanners(settings.heroBanners),
   }
 }
 
