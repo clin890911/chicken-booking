@@ -79,7 +79,8 @@ export function stripServerOwnedBookingFields(clientItem = {}) {
 }
 
 // customers：phoneDigits 一律伺服器由 phone 推導（不取客戶端）；phone 是文件主鍵（idKey）保留。
-export const CUSTOMER_SERVER_OWNED_FIELDS = ['phoneDigits']
+// mergeLedger：lib/customerMerge.js 的累加帳本，只由伺服器在「本機新建撞雲端舊檔」合併時寫入。
+export const CUSTOMER_SERVER_OWNED_FIELDS = ['phoneDigits', 'mergeLedger']
 export function stripServerOwnedCustomerFields(clientItem = {}) {
   const out = { ...clientItem }
   for (const k of CUSTOMER_SERVER_OWNED_FIELDS) delete out[k]

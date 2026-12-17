@@ -7,9 +7,13 @@ import { buildHandoffCommand, buildQueueCommand, protectQueueUpsert, checkComman
 import { createWaitlistHandler } from './lib/waitlistCommands.js'
 import { guardOperationalSync, settleGuardResults } from './lib/waitlistSyncGuard.js'
 import { commitOrdinaryBulk, readOperationalUpdates } from './lib/operationalBulk.js'
+import { parseWindowParams, hasAnyWindow, loadSyncCollections } from './lib/syncWindow.js'
+import { mergeCustomerUpsert, isLocalNewCollision } from './lib/customerMerge.js'
+import { createAdminQueryHandler } from './lib/adminQuery.js'
+import { createUploadAssetHandler, createSiteAssetHandler } from './lib/siteAssets.js'
 import crypto from 'node:crypto'
 import { initializeApp } from 'firebase-admin/app'
-import { getFirestore, FieldValue } from 'firebase-admin/firestore'
+import { getFirestore, FieldValue, FieldPath } from 'firebase-admin/firestore'
 import { getAuth } from 'firebase-admin/auth'
 import { onRequest } from 'firebase-functions/v2/https'
 import { onSchedule } from 'firebase-functions/v2/scheduler'
@@ -210,12 +214,20 @@ export const adminPullData = onRequest({ cors: PUBLIC_CORS, invoker: 'public' },
   }
   try {
     const names = Object.keys(SYNC_COLLECTION_IDKEYS)
+    // 選填日期窗（GET query：bookingsSince／waitlistSince／groupsSince／customersSince，YYYY-MM-DD）。
+    // 🔴 一個都沒帶（舊前端）或全不合法 → 走原路徑（每集合 listCollection），輸出與改版前逐字相同、不加 window 欄位。
+    const win = parseWindowParams(req.query, req.body)
+    const windowed = hasAnyWindow(win)
     const [lists, settingsSnap] = await Promise.all([
-      Promise.all(names.map(n => listCollection(n))),
+      windowed
+        ? loadSyncCollections({ db, names, win, listCollection, skipCustomers: staff.role === 'kitchen' }).then(m => names.map(n => m[n]))
+        : Promise.all(names.map(n => listCollection(n))),
       db.collection('settings').doc('main').get(),
     ])
     const out = { ok: true, serverCollections: names }
     names.forEach((n, i) => { out[n] = lists[i] })
+    // 有窗口才回報實際採用的窗口（未帶／不合法的鍵為 null＝該集合全回）。
+    if (windowed) out.window = { ...win }
     // 穩定排序（與舊版輸出一致）
     if (out.bookings) out.bookings.sort(sortBookings)
     if (out.tables) out.tables.sort((a, b) => String(a.number || '').localeCompare(String(b.number || '')))
@@ -272,6 +284,9 @@ export const adminPushData = onRequest({ cors: PUBLIC_CORS, invoker: 'public', s
     // commit「前」讀舊值：同時供 (a) 寫入路徑判 new-vs-existing + 保 server-owned 欄位、(b) 下方通知 diff。
     // ⚠️ 安全關鍵：id 集合非空但快照讀取失敗時，snapshotBookingsByIds（strict）會丟出 → 由外層 catch 回 500，
     //   絕不落到「全判新單 → 重鑄 manageToken → 輪替（毀掉）所有既有客人管理連結」的災難分支。
+    // 顧客：本機新建撞到雲端舊檔（日期窗外的老客人）→ 保留雲端黑名單／備註／VIP、累加來訪（lib/customerMerge.js）。
+    // 只有帶顧客時才進這條；讀取失敗整包 500，絕不在不知道雲端現值時覆寫黑名單。
+    const customerOps = (writable.customers || []).length ? await customerUpsertOpsWithMerge(writable.customers) : []
     const pushedBookingIds = (writable.bookings || []).map(b => b?.id)
     const beforeBookings = await snapshotBookingsByIds(pushedBookingIds, { strict: true })
     if((writable.bookings||[]).some(b=>!beforeBookings.has(String(b.id))&&(b.createdBy==='waitlist'||b.waitlistId||b.waitlistCommandId||String(b.id).startsWith('WLB_'))))throw errorWithStatus('use-queue-command',409)
@@ -297,8 +312,8 @@ export const adminPushData = onRequest({ cors: PUBLIC_CORS, invoker: 'public', s
       } else if (name === COLLECTIONS.waitlist) {
         // 與其他ops在下方同一transaction提交，任何候位衝突都不留半套帶位。
       } else if (name === COLLECTIONS.customers) {
-        // customers：phoneDigits 一律伺服器推導（既有 upsertOps 已覆寫；此處再剝一層防禦）。
-        ops.push(...upsertOps(name, (writable[name] || []).map(stripServerOwnedCustomerFields), idKey))
+        // customers：phoneDigits／mergeLedger 一律伺服器決定（剝除後走 upsertOps；撞舊檔時先合併，見上方 customerOps）。
+        ops.push(...customerOps)
       } else {
         ops.push(...upsertOps(name, writable[name] || [], idKey))
       }
@@ -606,6 +621,26 @@ export const adminExportLog = onRequest({ cors: PUBLIC_CORS, invoker: 'public' }
     return res.status(500).json({ ok: false, error: err.message || 'export-log-failed' })
   }
 })
+
+// 舊資料隨查（本機只留日期窗之後）：POST { kind, ... }，kind 見 lib/adminQuery.js QUERY_PERMISSIONS。
+// 驗證／權限／上限／讀取投影都在 lib；單欄位查詢不需複合索引。
+export const adminQueryData = onRequest({ cors: PUBLIC_CORS, invoker: 'public' },
+  createAdminQueryHandler({ db, requireStaff, roleCan, projectForRead, documentIdPath: FieldPath.documentId() }))
+
+// 首頁廣告／桌位底圖上傳（存 siteAssets/{sha256}，回公開網址）。只有 settings.update（店長）可上傳。
+// 網址基底：環境變數 PUBLIC_FUNCTION_BASE_URL（functions/.env）優先；否則用本專案預設區域的 cloudfunctions.net
+// （與前端 cloudDataService DEFAULT_FUNCTION_BASE 同一個 base）。前端也可只用回傳的 id 自組網址。
+function publicFunctionBaseUrl() {
+  const override = String(process.env.PUBLIC_FUNCTION_BASE_URL || '').trim().replace(/\/+$/, '')
+  if (/^https:\/\/[^\s"'<>/]+$/.test(override)) return override
+  const project = process.env.GCLOUD_PROJECT || process.env.GOOGLE_CLOUD_PROJECT || ''
+  return project ? `https://us-central1-${project}.cloudfunctions.net` : ''
+}
+export const adminUploadAsset = onRequest({ cors: PUBLIC_CORS, invoker: 'public' },
+  createUploadAssetHandler({ db, requireStaff, roleCan, publicBaseUrl: publicFunctionBaseUrl }))
+
+// 公開供圖：GET ?id=<sha256>（客人首頁廣告也要看得到，故不驗身分）。內容定址 → immutable 長快取＋ETag/304。
+export const siteAsset = onRequest({ cors: PUBLIC_CORS, invoker: 'public' }, createSiteAssetHandler({ db }))
 
 // 讀取指定訂位 id 的「commit 前」狀態（每批 ≤300 筆 getAll）。
 // 同時供 upsert（判 new-vs-existing + 保 server-owned 欄位、diff before/after）與硬刪除（抓刪除前完整舊值）使用。
@@ -1879,6 +1914,31 @@ function upsertOps(name, items = [], idKey = 'id') {
   return ops
 }
 
+// 顧客 upsert（adminPushData 專用）：先剝 server-owned 欄位；送來的 createdAt 存在的那幾筆才讀雲端現值，
+// 與雲端不同（本機新建撞舊檔）才合併，其餘與改版前 upsertOps 完全相同。
+async function customerUpsertOpsWithMerge(items = []) {
+  const stripped = (items || []).map(stripServerOwnedCustomerFields)
+  const idOf = item => String(item?.phone || item?.id || '').trim()
+  const candidates = [...new Set(stripped
+    .filter(it => typeof it?.createdAt === 'string' && it.createdAt && idOf(it) && !idOf(it).includes('/'))
+    .map(idOf))]
+  const existing = new Map()
+  try {
+    for (let i = 0; i < candidates.length; i += 300) {
+      const snaps = await db.getAll(...candidates.slice(i, i + 300).map(id => db.collection(COLLECTIONS.customers).doc(id)))
+      snaps.forEach(snap => { if (snap.exists) existing.set(snap.id, snap.data()) })
+    }
+  } catch (err) {
+    console.error('customer read-before-write failed:', err?.message)
+    throw errorWithStatus('read-before-write-failed', 500)
+  }
+  const merged = stripped.map(it => {
+    const prev = existing.get(idOf(it))
+    return isLocalNewCollision(it, prev) ? mergeCustomerUpsert(it, prev) : it
+  })
+  return upsertOps(COLLECTIONS.customers, merged, SYNC_COLLECTION_IDKEYS.customers)
+}
+
 function deleteOps(name, ids = []) {
   if (!Array.isArray(ids)) return []
   return ids
@@ -1981,10 +2041,13 @@ function normalizeFloorPlanServer(fp) {
       .map(z => ({ id: String(z.id), name: String(z.name || ''), color: String(z.color || '#cccccc') }))
   }
   if (fp.backgroundImages && typeof fp.backgroundImages === 'object') {
+    // 底圖接受 data:image/（舊）或 siteAsset 資產網址（新，見 lib/siteAssets.js）；其他一律丟棄。
+    // 🔴 規則寫在函式內：多支測試以原始碼抽出本函式單獨執行。與 lib/siteAssets.js ASSET_URL_RE 成對（parity 測試）。
+    const FLOOR_BG_ASSET_URL_RE = /^https:\/\/[^\s"'<>]{1,200}\/siteAsset\?id=[a-f0-9]{64}$/
     for (const floor of FLOORPLAN_FLOORS) {
       const bg = fp.backgroundImages[floor]
       if (bg && typeof bg === 'object' && typeof bg.url === 'string'
-          && bg.url.startsWith('data:image/') && bg.url.length <= BG_MAX_URL_LEN) {
+          && ((bg.url.startsWith('data:image/') && bg.url.length <= BG_MAX_URL_LEN) || FLOOR_BG_ASSET_URL_RE.test(bg.url))) {
         out.backgroundImages[floor] = {
           url: bg.url,
           opacity: Math.min(1, Math.max(0.05, Number(bg.opacity) || 0.4)),
