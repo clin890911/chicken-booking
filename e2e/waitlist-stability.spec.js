@@ -95,7 +95,7 @@ test('three isolated iPad-sized contexts: 50 groups canonical sync; independent 
 })
 
 const queueCard=(page,name)=>page.locator('div.rounded-xl.border-2').filter({has:page.getByText(name,{exact:true})})
-test('three UI contexts with 50 groups: actual call buttons race, two UI seat confirmations race one table',async({browser})=>{
+test('three UI contexts with 50 groups: actual call buttons race, two UI table taps race one table',async({browser})=>{
   for(let i=0;i<50;i++)expect((await commandHTTP(testCommand('create',`UI_${i}`,0,{name:`UI組${i+1}`,partySize:4,phone:''}))).code).toBe(200)
   const devices=await Promise.all(Array.from({length:3},()=>device(browser)))
   for(const {page}of devices)await expect(queueCard(page,'UI組1').getByRole('button',{name:'叫號',exact:true})).toBeVisible()
@@ -107,11 +107,11 @@ test('three UI contexts with 50 groups: actual call buttons race, two UI seat co
   const seatDevices=devices.slice(0,2)
   for(const [i,{page}]of seatDevices.entries()){
     await queueCard(page,`UI組${i+2}`).getByRole('button',{name:'入座',exact:true}).click()
-    await page.locator('[data-table-number="101"]').first().click()
-    await expect(page.getByRole('button',{name:/確認入座|確認指派|確認併桌/}).first()).toBeVisible()
+    await expect(page.getByText(new RegExp(`候位入座：UI組${i+2} `))).toBeVisible()
   }
   backend.controls.barrier={action:'seat',count:2,routes:[]}
-  await Promise.all(seatDevices.map(({page})=>page.getByRole('button',{name:/確認入座|確認指派|確認併桌/}).first().click()))
+  // 安全單桌點桌就送出，兩台都進入選桌後才一起點同一桌。
+  await Promise.all(seatDevices.map(({page})=>page.locator('[data-table-number="101"]').first().click()))
   await expect.poll(async()=>(await backend.db.collection('bookings').get()).size).toBe(1)
   await expect.poll(()=>backend.controls.requests.filter(c=>c.action==='seat').length).toBe(2)
   const canonical=await backend.read(),winner=canonical.waitlist.find(w=>w.status==='seated'),loser=canonical.waitlist.find(w=>['UI_1','UI_2'].includes(w.id)&&w.status==='waiting')

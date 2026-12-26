@@ -124,3 +124,62 @@ test('G3 明天預配不寫現場桌況；G4 店員改時間→預配解除', as
   console.log('G4 after: timeSlot', b.timeSlot, 'assignedTableId', b.assignedTableId, 'extra', JSON.stringify(b.extraTableIds), 'nonVacant', JSON.stringify((tb2 || []).filter(t => t.status !== 'vacant').map(t => t.number)))
   console.log('G4 toasts', (await page.locator('[role=status], [role=alert], [data-testid^=toast]').allInnerTexts()).join(' | '))
 })
+
+test('快速連排：明確開啟後 12 組共 24 下，能復原最後一筆，外部改桌後不覆寫', async ({ page }) => {
+  await page.setViewportSize({ width: 1080, height: 700 })
+  const nums = ['105', '106', '107', '111', '112', '113', '101', '102', '103', '108', '109', '110']
+  const bs = nums.map((_, i) => mk(i + 1, `測試${String(i + 1).padStart(2, '0')}`, 4, '2026-09-19', '11:30'))
+  await setup(page, bs)
+  await openDay(page, 19)
+  const toggle = page.getByRole('button', { name: '快速連排' })
+  const undo = page.getByRole('button', { name: '復原配桌' })
+  await expect(toggle).toHaveAttribute('aria-pressed', 'false')
+  await toggle.click()
+  for (const [i, n] of nums.entries()) {
+    await row(page, bs[i].name).click()
+    if (i === 1) {
+      await expect(confirmBtn(page)).toHaveCount(0)
+      await shot(page, 'rapid-active')
+    }
+    await table(page, n).click()
+    await expect(banner(page)).toHaveCount(0)
+    expect((await readB(page)).find(b => b.id === bs[i].id).assignedTableId).toBe(n)
+    if (i === 0) await shot(page, 'rapid-undo')
+  }
+  await expect(page.getByTestId('day-seating-summary')).toContainText('全部配好')
+  await undo.click()
+  expect((await readB(page)).find(b => b.id === bs[11].id).assignedTableId).toBeNull()
+  await row(page, bs[11].name).click()
+  await table(page, '110').click()
+  // 模擬另一台的變更剛寫入本機、畫面還沒同步：不可解除新桌。
+  await page.evaluate(id => {
+    const key = 'chicken_bookings_v1'
+    const list = JSON.parse(localStorage.getItem(key))
+    list.find(b => b.id === id).assignedTableId = '201'
+    localStorage.setItem(key, JSON.stringify(list))
+  }, bs[11].id)
+  await undo.click()
+  await expect(page.getByText(/這筆配桌已變更/)).toBeVisible()
+  expect((await readB(page)).find(b => b.id === bs[11].id).assignedTableId).toBe('201')
+})
+
+test('快速連排：選客後收到另一台改桌、報到或新版本，不覆寫舊畫面', async ({ page }) => {
+  const changes = [{ assignedTableId: '201' }, { status: 'arrived' }, { operationalVersion: 2 }]
+  const bs = changes.map((_, i) => mk(i + 1, `異動客${i}`, 2, '2026-09-19', '11:30', { operationalVersion: 1 }))
+  await setup(page, bs)
+  await openDay(page, 19)
+  await page.getByRole('button', { name: '快速連排' }).click()
+  for (const [i, patch] of changes.entries()) {
+    await row(page, bs[i].name).click()
+    await page.evaluate(({ id, patch }) => {
+      const key = 'chicken_bookings_v1'
+      const list = JSON.parse(localStorage.getItem(key))
+      Object.assign(list.find(b => b.id === id), patch)
+      localStorage.setItem(key, JSON.stringify(list))
+    }, { id: bs[i].id, patch })
+    await table(page, '105').click()
+    await expect(banner(page)).toHaveCount(0)
+    expect((await readB(page)).find(b => b.id === bs[i].id)).toMatchObject({ assignedTableId: null, ...patch })
+    await expect(page.getByRole('button', { name: '復原配桌' })).toHaveCount(0)
+  }
+})

@@ -1,6 +1,7 @@
 import { useState, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { X } from 'lucide-react'
+import { isPhoneLayout } from '../../../utils/phoneLayout'
 import NumericKeypad from './NumericKeypad'
 
 const KEYPAD_WIDTH = 392
@@ -10,7 +11,7 @@ const KEYPAD_MIN_WIDTH = 300
 // 電話欄的漂浮數字鍵盤（現場帶位面板、候位取號共用）。
 // 電話欄本身用 inputMode="none"：不叫出 iPad 系統鍵盤（系統鍵盤一跳，會把左欄推走、或蓋住「取號」鈕）。
 //
-// 定位：錨在電話欄（anchorRef）右側、底部貼齊 boundsRef（帶位欄／取號表單）的底。
+// 寬版帶位固定在左欄內、避開電話欄；取號和手機沿用右側浮出。
 // 用 portal + position:fixed 到 body，刻意**不靠**祖先當定位脈絡——現場頁是
 // h-[100dvh] 串接的一面式版面，在祖先加 transform/relative 會把高度鏈打斷。
 // 遮罩刻意只用 bg-black/20：桌況圖必須全程看得見（領檯是「一邊看桌一邊問電話」）。
@@ -20,7 +21,7 @@ const KEYPAD_MIN_WIDTH = 300
 // 會冒泡到 Modal 面板的 stopPropagation，不會誤關 Modal。
 //
 // status：號碼下方的一行說明（常客比對結果等）；不給就不顯示。
-export default function FloatingPhoneKeypad({ open, onClose, value, onChange, anchorRef, boundsRef, status = null }) {
+export default function FloatingPhoneKeypad({ open, onClose, value, onChange, anchorRef, boundsRef, dockInRail = false, status = null }) {
   const [pos, setPos] = useState(null)
   const panelRef = useRef(null)
 
@@ -30,6 +31,17 @@ export default function FloatingPhoneKeypad({ open, onClose, value, onChange, an
       const f = anchorRef?.current?.getBoundingClientRect()
       const r = (boundsRef?.current || anchorRef?.current)?.getBoundingClientRect()
       if (!f || !r) return
+      if (dockInRail && !isPhoneLayout() && r.width >= KEYPAD_MIN_WIDTH) {
+        // 有充足空間的一側優先，讓店員看到原欄位，且不壓到右邊桌圖。
+        const width = Math.min(KEYPAD_WIDTH, r.width)
+        const above = f.top - KEYPAD_GAP * 2
+        const below = window.innerHeight - f.bottom - KEYPAD_GAP * 2
+        const vertical = above >= below
+          ? { bottom: window.innerHeight - f.top + KEYPAD_GAP, maxHeight: above }
+          : { top: f.bottom + KEYPAD_GAP, maxHeight: below }
+        setPos({ left: r.left + (r.width - width) / 2, width, ...vertical, overflowY: 'auto' })
+        return
+      }
       // 欄位右側放得下（≥ MIN）就整個擺在右側、不壓到欄位（取號 Modal 右側較窄 → 鍵盤略縮）；
       // 放不下（直向窄螢幕）才退回「貼右緣、可能蓋到一點欄位」。
       const roomRight = window.innerWidth - f.right - KEYPAD_GAP * 2
@@ -44,8 +56,15 @@ export default function FloatingPhoneKeypad({ open, onClose, value, onChange, an
     }
     place()
     window.addEventListener('resize', place)
-    return () => window.removeEventListener('resize', place)
-  }, [open, anchorRef, boundsRef])
+    const observer = dockInRail && typeof ResizeObserver !== 'undefined' ? new ResizeObserver(place) : null
+    if (observer && boundsRef?.current) observer.observe(boundsRef.current)
+    if (dockInRail) window.addEventListener('scroll', place, true)
+    return () => {
+      window.removeEventListener('resize', place)
+      window.removeEventListener('scroll', place, true)
+      observer?.disconnect()
+    }
+  }, [open, anchorRef, boundsRef, dockInRail])
 
   if (!open || typeof document === 'undefined') return null
   return createPortal(
@@ -61,7 +80,7 @@ export default function FloatingPhoneKeypad({ open, onClose, value, onChange, an
         aria-label="電話數字鍵盤"
         className="lg-float lg-keypad fixed z-[71] rounded-[28px] p-3 phone:max-h-[calc(100dvh-24px)] phone:overflow-y-auto"
         style={pos
-          ? { left: pos.left, bottom: pos.bottom, width: pos.width }
+          ? pos
           : { left: KEYPAD_GAP, bottom: KEYPAD_GAP, width: KEYPAD_WIDTH, visibility: 'hidden' }}
       >
         <div className="flex items-start gap-2.5 px-1.5 pb-3 pt-1">

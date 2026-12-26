@@ -1396,6 +1396,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
   // 從外部觸發指派模式
   useEffect(() => {
     if (pendingAssign && (!mode || mode.booking?.id !== pendingAssign.id)) {
+      setDetailBookingId(null)
       startAssign(pendingAssign)
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps

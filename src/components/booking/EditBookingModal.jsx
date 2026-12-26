@@ -1,4 +1,5 @@
-import { useState } from 'react'
+import { BookingReassignContext } from '../../contexts/BookingReassignContext'
+import { useContext, useState } from 'react'
 import { Modal, Input, Button, Textarea } from '../ui'
 import PartySizeField from '../admin/PartySizeField'
 import { guestSplit, normalizeSplit, splitFields } from '../../utils/partySplit'
@@ -30,6 +31,7 @@ const NOTE_OPTIONS = [
 export default function EditBookingModal({ booking, onClose }) {
   const { settings, tables, bookings, groupReservations, updateBooking } = useBooking()
   const toast = useToast()
+  const reassign = useContext(BookingReassignContext)
   const seated = booking.status === 'arrived'
 
   const [name, setName] = useState(booking.name || '')
@@ -110,7 +112,12 @@ export default function EditBookingModal({ booking, onClose }) {
       const updated = updateBooking(booking.id, patch)
       const who = seated ? booking.name : name.trim()
       if (booking.assignedTableId && updated && !updated.assignedTableId) {
-        toast.info(`已更新 ${who}，已解除桌位 ${heldNums.join(' + ')}，請重新指派`, { duration: 8000 })
+        const msg = `已更新 ${who} · ${dayLabel(date)} ${timeSlot} · ${guests} 位，已解除桌位 ${heldNums.join(' + ')}`
+        if (reassign && updated.status === 'confirmed' && date >= todayStr()) {
+          toast.action(msg, { label: '重新選桌', onClick: () => reassign(updated) }, { duration: 12000 })
+        } else {
+          toast.info(`${msg}，請重新指派`, { duration: 8000 })
+        }
       } else if (seated && overCapacity && guestsChanged) {
         toast.info(`已更新 ${who}（${guests} 位），超過 ${heldNums.join(' + ')} 擠一擠上限，桌位未變`)
       } else {
@@ -126,16 +133,10 @@ export default function EditBookingModal({ booking, onClose }) {
   const nameField = !seated && <Input label="姓名" value={name} onChange={e => setName(e.target.value)} placeholder="王小姐" />
   const phoneField = !seated && <Input label={phoneOptional ? '電話（選填 · 現場客可不填）' : '電話'} type="tel" inputMode="numeric" value={phone} onChange={e => setPhone(e.target.value)} placeholder={phoneOptional ? '現場客可不填' : '0912345678'} />
 
-  // 人數：大人 1–8 快選 + 9+ 自由輸入＋小孩步進器（總數上限 200）；桌位預告緊接在下面
+  // 人數：大人 1–8 快選 + 9+ 自由輸入＋小孩步進器（總數上限 200）；桌位預告與儲存鍵一起釘底
   const guestsField = (
     <div className="space-y-2">
       <PartySizeField total={guests} kids={kids} onChange={(t, c) => { setKids(c); setGuests(t) }} />
-      {tableNote && (
-        <p data-testid="edit-table-note" role="status"
-          className={`text-xs font-bold ${tableNote.tone === 'ok' ? 'text-chicken-green' : 'text-amber-700'}`}>
-          {tableNote.text}
-        </p>
-      )}
     </div>
   )
 
@@ -230,6 +231,7 @@ export default function EditBookingModal({ booking, onClose }) {
 
   return (
     <Modal
+      pinFooter
       open
       onClose={onClose}
       // 已入座只剩人數＋備註兩欄 → 維持窄版；待到訂位用寬版、lg 以上兩欄（頁面捲動第 2 批・A：
@@ -237,12 +239,18 @@ export default function EditBookingModal({ booking, onClose }) {
       size={seated ? 'md' : 'xl'}
       title={seated ? `改人數／備註 · ${booking.name}` : `編輯訂位 · #${booking.id}`}
       footer={
-        <>
+        <div className="w-full flex flex-wrap items-center justify-end gap-2">
+          {tableNote && (
+            <p data-testid="edit-table-note" role="status"
+              className={`mr-auto self-center max-h-20 overflow-y-auto text-sm font-bold ${tableNote.tone === 'ok' ? 'text-chicken-green' : 'text-amber-700'}`}>
+              {tableNote.text}
+            </p>
+          )}
           <Button variant="secondary" onClick={onClose} disabled={busy}>取消</Button>
           <Button onClick={handleSave} disabled={!valid || busy}>
             {busy ? '儲存中...' : valid ? '儲存變更' : `還差：${missing.join('、')}`}
           </Button>
-        </>
+        </div>
       }
     >
       {seated ? (
@@ -251,7 +259,7 @@ export default function EditBookingModal({ booking, onClose }) {
           {notesField}
         </div>
       ) : (
-        // lg 以上兩欄：左＝什麼時候、幾位（日期 → 時段 → 人數＋桌位預告），右＝誰（姓名、電話；下方來源、備註）。
+        // lg 以上兩欄：左＝什麼時候、幾位（日期 → 時段 → 人數），右＝誰（姓名、電話；下方來源、備註）。
         // lg 以下單欄（#196 收尾）：姓名、電話在最前面（店員改單最常確認的是「人」，與改版前一致）→ 日期 → 時段 → 人數 → 來源 → 備註。
         // 做法：DOM 順序就是單欄順序（Tab 鍵順序與畫面一致），lg 以上用 grid 位置排成兩欄；
         //   右欄拆成上下兩塊（姓名電話／來源備註），左欄跨兩列；grid-rows-[auto_1fr] 讓左欄多出的高度只撐第二列，

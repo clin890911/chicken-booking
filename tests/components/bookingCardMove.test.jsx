@@ -116,12 +116,12 @@ describe('BookingCard：改桌入口與桌號徽章', () => {
     expect(btn('取消訂位').parentElement.className).toContain('ml-auto')
   })
 
-  it('用餐中：離席、改人數、其實還沒到、直接釋出都在第一層；直接帶位（沒報到過）沒有「其實還沒到」', () => {
+  it('用餐中：離席、改人數、改回待到、直接釋出都在第一層；直接帶位（沒報到過）沒有「改回待到」', () => {
     render(mkBooking({ status: 'arrived', actualArrivalTime: '2026-10-04T03:15:00.000Z' }))
-    for (const t of ['客人已離席', '改人數／備註', '其實還沒到', '直接釋出']) expect(btn(t), t).toBeTruthy()
+    for (const t of ['已離席', '人數／備註', '改回待到', '直接釋出']) expect(btn(t), t).toBeTruthy()
     act(() => root.unmount()); container.remove()
     render(mkBooking({ status: 'arrived' }))
-    expect(btn('其實還沒到')).toBeUndefined()
+    expect(btn('改回待到')).toBeUndefined()
   })
 
   it('已取消：有「恢復訂位」；過去日期與候位復原自動取消的沒有', () => {

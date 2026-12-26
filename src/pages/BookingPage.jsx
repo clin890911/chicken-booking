@@ -4,6 +4,7 @@ import { motion } from 'framer-motion'
 import { CalendarDays, CalendarX, Check, ChevronLeft, Clock, Minus, Phone, Plus, Search, ShieldCheck, Sparkles, TriangleAlert, Users } from 'lucide-react'
 import { Input, Textarea, SlotSkeleton } from '../components/ui'
 import { useBooking } from '../contexts/BookingContext'
+import { useGuestActions } from '../hooks/useKeyboardInset'
 import { useLiffIdentity } from '../hooks/useLiffIdentity'
 import { guestGetAvailability, guestCreateBooking } from '../services/cloudDataService'
 import { addDays, dayLabel, formatDate, todayStr } from '../utils/timeSlots'
@@ -37,6 +38,8 @@ export default function BookingPage() {
   const inFlight = useRef(false)
   const [uncertain, setUncertain] = useState(isUncertainDraft(restored.current))
   const [step, setStep] = useState(isUncertainDraft(restored.current) ? 'info' : 'availability')
+  const { root, actions, inset } = useGuestActions(step === 'info')
+  const times = useRef(null)
   const [data, setData] = useState(() => restored.current?.payload || ({
     guests: 2,
     date: todayStr(),
@@ -152,7 +155,8 @@ export default function BookingPage() {
       })
       if (found) {
         trackEvent('booking_find_next', { found: 'yes', party_size: data.guests, days_skipped: found.daysAhead })
-        setDate(found.date); window.scrollTo({ top: 0, behavior: 'smooth' }); return
+        setDate(found.date)
+        return
       }
       trackEvent('booking_find_next', { found: 'no', party_size: data.guests })
       setFindNextMsg('接下來的可預訂日期都沒有符合人數的時段，請來電由專人協助安排。')
@@ -226,6 +230,7 @@ export default function BookingPage() {
     if (inFlight.current || isUncertainDraft(draftRef.current)) return
     userTouched.current = true
     updateData(d => ({ ...d, date, timeSlot: '' }))
+    requestAnimationFrame(() => times.current?.scrollIntoView?.({ block: 'start' }))
   }
   const toggleNote = key => updateData(d => ({ ...d, notes: { ...d.notes, [key]: !d.notes[key] } }))
   const editSelection = () => { if (!inFlight.current && !isUncertainDraft(draftRef.current)) setStep('availability') }
@@ -319,7 +324,7 @@ export default function BookingPage() {
   }
 
   return (
-    <div className="min-h-screen bg-gradient-to-b from-chicken-red/5 via-chicken-cream to-white pb-36">
+    <div ref={root} style={inset ? { paddingBottom: inset + 144 } : undefined} className="min-h-screen bg-gradient-to-b from-chicken-red/5 via-chicken-cream to-white pb-36">
       <header className="sticky top-0 z-30 border-b border-chicken-brown/10 bg-white/95 backdrop-blur">
         <div className="mx-auto flex max-w-5xl items-center gap-3 px-4 py-3">
           <button
@@ -370,6 +375,7 @@ export default function BookingPage() {
               <AutoJumpNotice notice={autoJumpNotice} phone={storePhone} />
             )}
             <TimeGrid
+              sectionRef={times}
               groupedSlots={groupedSlots}
               value={data.timeSlot}
               guests={data.guests}
@@ -474,7 +480,7 @@ export default function BookingPage() {
           </section>
         )}
 
-        <aside className="lg:sticky lg:top-[86px] lg:h-fit">
+        <aside hidden={inset > 0} className="lg:sticky lg:top-[86px] lg:h-fit">
           <BookingSummary
             data={data}
             settings={settings}
@@ -491,6 +497,8 @@ export default function BookingPage() {
       </main>
 
       <MobileActionBar
+        actions={actions}
+        inset={inset}
         data={data}
         settings={settings}
         ready={selectedReady}
@@ -572,6 +580,8 @@ function PartyPanel({ guests, onSetGuests }) {
 }
 
 function CalendarPicker({ dates, value, onChange }) {
+  const [expanded, setExpanded] = useState(false)
+  const week = dates.slice(0, 7)
   const availableMap = useMemo(() => {
     const map = new Map()
     dates.forEach(date => map.set(date.value, date))
@@ -616,86 +626,111 @@ function CalendarPicker({ dates, value, onChange }) {
 
   return (
     <section className="surface p-5">
-      <div className="flex items-start justify-between gap-3">
-        <SectionTitle icon={CalendarDays} title="哪一天用餐？" hint="點選日期後，下方會顯示當天可訂時段" />
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => shiftMonth(-1)}
-            disabled={!canPrev}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-chicken-brown/10 bg-white text-chicken-brown disabled:opacity-30"
-            aria-label="上一個月"
-          >
-            ‹
+      <div className="flex items-center justify-between gap-2">
+        <SectionTitle icon={CalendarDays} title="哪一天用餐？" hint={`已選 ${dayLabel(value)}`} />
+        {dates.length > 7 && (
+          <button type="button" aria-expanded={expanded}
+            className="min-h-11 shrink-0 rounded-xl bg-chicken-red/5 px-3 text-sm font-bold text-chicken-red"
+            onClick={() => {
+              setMonthCursor(new Date(value + 'T00:00:00'))
+              setExpanded(!expanded)
+            }}>
+            {expanded ? '最近七天' : '其他日期'}
           </button>
-          <button
-            type="button"
-            onClick={() => shiftMonth(1)}
-            disabled={!canNext}
-            className="flex h-9 w-9 items-center justify-center rounded-full border border-chicken-brown/10 bg-white text-chicken-brown disabled:opacity-30"
-            aria-label="下一個月"
-          >
-            ›
-          </button>
-        </div>
+        )}
       </div>
-
-      <div
-        key={monthKey}
-        className="animate-soft-enter mt-4 overflow-hidden rounded-xl border border-chicken-brown/10 bg-white"
-      >
-        <div className="flex items-center justify-between border-b border-chicken-brown/10 px-4 py-3">
-          <div className="text-base font-black text-chicken-brown">{monthLabel}</div>
-          <div className="text-xs font-bold text-chicken-brown/50">
-            {value ? `已選 ${dayLabel(value)}` : '請選擇日期'}
-          </div>
-        </div>
-        <div className="grid grid-cols-7 border-b border-chicken-brown/10 bg-chicken-cream/60">
-          {WEEKDAYS.map(day => (
-            <div key={day} className={`py-2 text-center text-xs font-black ${day === '日' || day === '六' ? 'text-chicken-red' : 'text-chicken-brown/55'}`}>
-              {day}
-            </div>
+      {!expanded ? (
+        <div className="mt-3 grid grid-cols-7 gap-1">
+          {week.map(({ value: date, label, isToday, isWeekend }, i) => (
+            <button key={date} type="button" aria-pressed={date === value}
+              aria-label={`${label}${isToday ? '（今天）' : ''}，可選`}
+              onClick={() => onChange(date)}
+              className={`min-h-14 rounded-lg border text-xs font-bold sm:text-sm ${date === value
+                ? 'border-chicken-red bg-chicken-red text-white'
+                : `border-chicken-brown/15 bg-white ${isWeekend ? 'text-chicken-red' : 'text-chicken-brown'}`}`}>
+              <span className="block">{i === 0 ? '今天' : i === 1 ? '明天' : WEEKDAYS[new Date(date + 'T00:00:00').getDay()]}</span>
+              <span className="mt-1 block">{Number(date.slice(5, 7))}/{Number(date.slice(8))}</span>
+            </button>
           ))}
         </div>
-        <div className="grid grid-cols-7">
-          {cells.map(cell => {
-            const active = value === cell.date
-            const disabled = !cell.available
-          return (
-            <motion.button
-              key={cell.date}
-              type="button"
-              onClick={() => !disabled && onChange(cell.date)}
-              disabled={disabled}
-              aria-pressed={active}
-              aria-label={`${dayLabel(cell.date)}${cell.isToday ? '（今天）' : ''}${disabled ? '，暫不可預訂' : '，可預訂'}`}
-              whileTap={!disabled ? { scale: 0.95 } : undefined}
-              className={`relative min-h-[58px] border-b border-r border-chicken-brown/10 p-1 text-center transition-all sm:min-h-[72px] ${
-                active ? 'bg-chicken-red text-white' :
-                disabled ? 'bg-chicken-brown/[0.02] text-chicken-brown/20' :
-                cell.isToday ? 'bg-chicken-yellow/10 text-chicken-brown hover:bg-chicken-red/5' :
-                cell.isWeekend ? 'bg-white text-chicken-red hover:bg-chicken-red/5' :
-                'bg-white text-chicken-brown hover:bg-chicken-red/5'
-              }`}
-            >
-              <div className="flex h-full flex-col items-center justify-center">
-                {/* 非本月日期：只淡化日期數字（大字 ≥3:1），「可訂」小字維持可讀——整格 opacity-35 會讓仍可預訂的日子只剩 1.7:1 */}
-                <div className={`text-lg font-black tabular-nums sm:text-xl ${!cell.inMonth && !active ? 'opacity-60' : ''}`}>{cell.day}</div>
-                <div className={`mt-0.5 text-[10px] font-black ${active ? 'text-white' : disabled ? 'text-chicken-brown/20' : cell.isToday ? 'text-chicken-yellow' : 'text-chicken-brown/45'}`}>
-                  {cell.isToday ? '今天' : disabled ? '—' : '可訂'}
-                </div>
-              </div>
-            </motion.button>
-          )
-        })}
-        </div>
-      </div>
+      ) : (
+        <>
+          <div className="mt-3 flex items-center justify-between">
+            <div className="text-base font-black text-chicken-brown">{monthLabel}</div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => shiftMonth(-1)}
+                disabled={!canPrev}
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-chicken-brown/10 bg-white text-chicken-brown disabled:opacity-30"
+                aria-label="上一個月"
+              >
+                ‹
+              </button>
+              <button
+                type="button"
+                onClick={() => shiftMonth(1)}
+                disabled={!canNext}
+                className="flex h-11 w-11 items-center justify-center rounded-full border border-chicken-brown/10 bg-white text-chicken-brown disabled:opacity-30"
+                aria-label="下一個月"
+              >
+                ›
+              </button>
+            </div>
+          </div>
 
-      <div className="mt-3 flex flex-wrap gap-3 text-xs font-bold text-chicken-brown/50">
-        <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-chicken-red" />已選日期</span>
-        <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-chicken-yellow" />今天</span>
-        <span>灰色日期暫不可預訂</span>
-      </div>
+          <div
+            key={monthKey}
+            className="animate-soft-enter mt-4 overflow-hidden rounded-xl border border-chicken-brown/10 bg-white"
+          >
+            <div className="grid grid-cols-7 border-b border-chicken-brown/10 bg-chicken-cream/60">
+              {WEEKDAYS.map(day => (
+                <div key={day} className={`py-2 text-center text-xs font-black ${day === '日' || day === '六' ? 'text-chicken-red' : 'text-chicken-brown/55'}`}>
+                  {day}
+                </div>
+              ))}
+            </div>
+            <div className="grid grid-cols-7">
+              {cells.map(cell => {
+                const active = value === cell.date
+                const disabled = !cell.available
+                return (
+                  <motion.button
+                    key={cell.date}
+                    type="button"
+                    onClick={() => { setExpanded(false); onChange(cell.date) }}
+                    disabled={disabled}
+                    aria-pressed={active}
+                    aria-label={`${dayLabel(cell.date)}${cell.isToday ? '（今天）' : ''}${disabled ? '，暫不可預訂' : '，可選'}`}
+                    whileTap={!disabled ? { scale: 0.95 } : undefined}
+                    className={`relative min-h-[58px] border-b border-r border-chicken-brown/10 p-1 text-center transition-all sm:min-h-[72px] ${
+                      active ? 'bg-chicken-red text-white' :
+                      disabled ? 'bg-chicken-brown/[0.02] text-chicken-brown/20' :
+                      cell.isToday ? 'bg-chicken-yellow/10 text-chicken-brown hover:bg-chicken-red/5' :
+                      cell.isWeekend ? 'bg-white text-chicken-red hover:bg-chicken-red/5' :
+                      'bg-white text-chicken-brown hover:bg-chicken-red/5'
+                    }`}
+                  >
+                    <div className="flex h-full flex-col items-center justify-center">
+                      {/* 非本月日期：只淡化日期數字（大字 ≥3:1），「可選」小字維持可讀——整格 opacity-35 會讓仍可預訂的日子只剩 1.7:1 */}
+                      <div className={`text-lg font-black tabular-nums sm:text-xl ${!cell.inMonth && !active ? 'opacity-60' : ''}`}>{cell.day}</div>
+                      <div className={`mt-0.5 text-[10px] font-black ${active ? 'text-white' : disabled ? 'text-chicken-brown/20' : cell.isToday ? 'text-chicken-yellow' : 'text-chicken-brown/45'}`}>
+                        {cell.isToday ? '今天' : disabled ? '—' : '可選'}
+                      </div>
+                    </div>
+                  </motion.button>
+                )
+              })}
+            </div>
+          </div>
+
+          <div className="mt-3 flex flex-wrap gap-3 text-xs font-bold text-chicken-brown/50">
+            <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-chicken-red" />已選日期</span>
+            <span className="inline-flex items-center gap-1"><i className="h-2 w-2 rounded-full bg-chicken-yellow" />今天</span>
+            <span>灰色日期暫不可預訂</span>
+          </div>
+        </>
+      )}
     </section>
   )
 }
@@ -721,11 +756,11 @@ function AutoJumpNotice({ notice, phone }) {
   )
 }
 
-function TimeGrid({ groupedSlots, value, guests, settings, loading, error, todayCutoff, nextOpenText, phone, onChange, onFindNext, findingNext, findNextMsg }) {
+function TimeGrid({ sectionRef, groupedSlots, value, guests, settings, loading, error, todayCutoff, nextOpenText, phone, onChange, onFindNext, findingNext, findNextMsg }) {
   const total = groupedSlots.午餐.length + groupedSlots.晚餐.length
 
   return (
-    <section className="surface p-5">
+    <section ref={sectionRef} className="surface scroll-mt-20 p-5">
       <SectionTitle icon={Clock} title="選擇抵達時間" hint={bookingOccupancyLabel(settings)} />
       {loading ? (
         <SlotSkeleton />
@@ -840,9 +875,9 @@ function BookingSummary({ data, settings, ready, step, busy, uncertain, canSubmi
   )
 }
 
-function MobileActionBar({ data, ready, step, busy, uncertain, canSubmit, onEdit, onContinue, onSubmit }) {
+function MobileActionBar({ actions, inset, data, ready, step, busy, uncertain, canSubmit, onEdit, onContinue, onSubmit }) {
   return (
-    <div data-testid="mobile-action-bar" className="fixed inset-x-0 bottom-0 z-30 border-t border-chicken-brown/10 bg-white/95 backdrop-blur lg:hidden safe-bottom">
+    <div ref={actions} style={{ bottom: inset }} data-testid="mobile-action-bar" className={`fixed inset-x-0 z-30 border-t border-chicken-brown/10 bg-white/95 backdrop-blur safe-bottom ${inset ? '' : 'lg:hidden'}`}>
       <div className="mx-auto max-w-md px-4 py-3">
         <div className="mb-2 flex items-center justify-between text-xs">
           <span className="font-bold text-chicken-brown/55">目前選擇</span>

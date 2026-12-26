@@ -313,6 +313,7 @@ export default function FastWalkInPanel({
 
       {/* 漂浮數字鍵盤（與候位取號共用 FloatingPhoneKeypad）：遮罩只用 bg-black/20，桌況圖全程看得見 */}
       <FloatingPhoneKeypad
+        dockInRail
         open={keypadOpen}
         onClose={() => setKeypadOpen(false)}
         value={phone}

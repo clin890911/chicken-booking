@@ -97,7 +97,19 @@ test.describe('iPad 橫向', () => {
     expect(new Set(ys).size).toBe(1)
 
     const seated = page.locator('.rounded-xl.shadow-sm').filter({ hasText: '趙先生' }).first()
-    await seated.getByRole('button', { name: '其實還沒到' }).click()
+    const actions = seated.getByTestId('booking-actions').getByRole('button')
+    await expect(actions).toHaveText(['已離席', '改桌', '人數／備註', '改回待到', '直接釋出'])
+    const boxes = await actions.evaluateAll(buttons => buttons.map(button => {
+      const { y, height, left, right } = button.getBoundingClientRect()
+      const row = button.parentElement.getBoundingClientRect()
+      return { y: Math.round(y), height, fits: left >= row.left - 1 && right <= row.right + 1 && button.scrollWidth <= button.clientWidth }
+    }))
+    expect(new Set(boxes.map(box => box.y)).size).toBe(1)
+    for (const box of boxes) {
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      expect(box.fits).toBe(true)
+    }
+    await seated.getByRole('button', { name: '改回待到' }).click()
     await expect(page.getByText('趙先生 已改回待到，105 仍保留給這組')).toBeVisible()
     expect(await stored(page, 'F3')).toMatchObject({ status: 'confirmed', assignedTableId: '105' })
     expect(await table(page, '105')).toMatchObject({ status: 'reserved', currentBookingId: 'F3' })
@@ -149,5 +161,33 @@ test.describe('iPad 橫向', () => {
     expect(a.y).toBeGreaterThan(b.y)
     await expect(panel.getByText('選填')).toHaveCount(0)
     await expect(src.getByRole('button')).toHaveCount(2)
+  })
+})
+
+test.describe('iPad 小橫向改期', () => {
+  test.use({ viewport: { width: 1024, height: 680 }, hasTouch: true, timezoneId: 'Asia/Taipei' })
+
+  test('編輯可直接儲存，解除舊桌後從提示接續新日期預配', async ({ page }) => {
+    await open(page, '/admin?tab=bookings')
+    const card = page.locator('.rounded-xl.shadow-sm').filter({ hasText: '王大明' }).first()
+    await card.getByRole('button', { name: '編輯' }).tap()
+    const modal = page.locator('.lg-sheet').filter({ hasText: '編輯訂位' })
+    const button = name => modal.getByRole('button', { name, exact: true })
+    await expect(button('儲存變更')).toBeInViewport({ ratio: 1 })
+    await button('明天').tap()
+    await button('18:00').tap()
+    await button('6 位').tap()
+    await expect(modal.getByTestId('edit-table-note')).toBeInViewport({ ratio: 1 })
+    await expect(button('取消')).toBeInViewport({ ratio: 1 })
+    await expect(button('儲存變更')).toBeInViewport({ ratio: 1 })
+    await button('儲存變更').tap()
+    await expect(page.getByText(/已解除桌位 107/)).toBeVisible()
+    expect(await stored(page, 'F1')).toMatchObject({ date: '2026-12-27', guests: 6, timeSlot: '18:00', assignedTableId: null })
+    await page.getByRole('button', { name: '重新選桌' }).tap()
+    await expect(page.getByText('12/27 (日)', { exact: true })).toBeVisible()
+    await expect(page.getByText(/預先配桌：王大明/)).toBeVisible()
+    await page.locator('svg g:has(:text-is("101"))').first().tap()
+    await page.getByRole('button', { name: '確認預配', exact: true }).tap()
+    await expect.poll(async () => (await stored(page, 'F1')).assignedTableId).toBe('101')
   })
 })

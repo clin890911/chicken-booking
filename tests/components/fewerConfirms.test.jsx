@@ -36,7 +36,7 @@ const click = async (text, exact = false) => {
 beforeEach(() => { vi.clearAllMocks() })
 afterEach(() => { act(() => root?.unmount()); container?.remove() })
 
-describe('今日訂位卡：客人已離席／直接釋出', () => {
+describe('今日訂位卡：已離席／直接釋出', () => {
   const booking = { id: 'B1', name: '余先生', phone: '0933111222', guests: 2, date: todayStr(), timeSlot: '11:00', status: 'arrived', source: 'walkin', assignedTableId: '105', extraTableIds: [], notes: {} }
   const undoSnap = { bookingId: 'B1', prevStatus: 'arrived', tables: [{ number: '105', seatedAt: null }] }
   const setup = () => {
@@ -53,9 +53,9 @@ describe('今日訂位卡：客人已離席／直接釋出', () => {
     act(() => { container.querySelector('summary')?.click() })
   }
 
-  it('客人已離席：不問確認、立刻離席，toast 帶「↩ 復原離席」→ 走 undoCheckoutBooking', async () => {
+  it('已離席：不問確認、立刻離席，toast 帶「↩ 復原離席」→ 走 undoCheckoutBooking', async () => {
     setup()
-    await click('客人已離席')
+    await click('已離席')
     expect(confirmFn).not.toHaveBeenCalled()
     expect(ctx.checkoutBooking).toHaveBeenCalledWith('B1')
     const [, action, opts] = toast.action.mock.calls.at(-1)

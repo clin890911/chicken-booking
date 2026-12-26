@@ -28,7 +28,7 @@ let root, el
 const mount = async () => { await act(async () => { root.render(<BookingPage />); await flush(); await flush(); await flush() }) }
 const click = async node => { await act(async () => { node.click(); await flush(); await flush(); await flush() }) }
 const dayCell = date => el.querySelector(`button[aria-label^="${Number(date.slice(5, 7))}/${Number(date.slice(8))} "]`)
-const selectedDay = () => el.querySelector('button[aria-pressed="true"][aria-label*="可預訂"]')?.getAttribute('aria-label')
+const selectedDay = () => el.querySelector('button[aria-pressed="true"][aria-label*="可選"]')?.getAttribute('aria-label')
 const noAvailabilityEvents = () => mocks.track.mock.calls.filter(([name]) => name === 'booking_no_availability')
 const requestedDates = () => mocks.available.mock.calls.map(([d]) => d)
 
@@ -151,4 +151,28 @@ describe('訂位頁開頁預設日期', () => {
     expect(selectedDay()).toMatch(/^12\/9 /)
     expect(el.textContent).not.toContain('已為您改選最近可訂日')
   })
+})
+
+it('預設近七天，其他日期可跨月選擇，不把可選日期當成有空位', async () => {
+  vi.setSystemTime(new Date('2026-12-26T09:00:00'))
+  mocks.available.mockImplementation(evening)
+  await mount()
+  expect(el.querySelectorAll('button[aria-label$="，可選"]')).toHaveLength(7)
+  expect(dayCell('2027-01-01')).not.toBeNull()
+  const other = el.querySelector('button[aria-expanded]')
+  await click(other)
+  await click(el.querySelector('[aria-label="下一個月"]'))
+  expect(dayCell('2027-01-30').disabled).toBe(true)
+  await click(dayCell('2027-01-12'))
+  expect(requestedDates().at(-1)).toBe('2027-01-12')
+  expect(el.textContent).toContain('已選 1/12')
+  expect(other.getAttribute('aria-expanded')).toBe('false')
+})
+
+it('短於七天時只列伺服器允許的日期', async () => {
+  vi.setSystemTime(new Date('2026-12-26T09:00:00'))
+  mocks.available.mockResolvedValue({ ok: true, slots: open(), settings: { maxDaysAhead: 3 } })
+  await mount()
+  expect(el.querySelectorAll('button[aria-label$="，可選"]')).toHaveLength(3)
+  expect(el.textContent).not.toContain('其他日期')
 })
