@@ -97,7 +97,19 @@ test.describe('iPad 橫向', () => {
     expect(new Set(ys).size).toBe(1)
 
     const seated = page.locator('.rounded-xl.shadow-sm').filter({ hasText: '趙先生' }).first()
-    await seated.getByRole('button', { name: '其實還沒到' }).click()
+    const actions = seated.getByTestId('booking-actions').getByRole('button')
+    await expect(actions).toHaveText(['已離席', '改桌', '人數／備註', '改回待到', '直接釋出'])
+    const boxes = await actions.evaluateAll(buttons => buttons.map(button => {
+      const { y, height, left, right } = button.getBoundingClientRect()
+      const row = button.parentElement.getBoundingClientRect()
+      return { y: Math.round(y), height, fits: left >= row.left - 1 && right <= row.right + 1 && button.scrollWidth <= button.clientWidth }
+    }))
+    expect(new Set(boxes.map(box => box.y)).size).toBe(1)
+    for (const box of boxes) {
+      expect(box.height).toBeGreaterThanOrEqual(44)
+      expect(box.fits).toBe(true)
+    }
+    await seated.getByRole('button', { name: '改回待到' }).click()
     await expect(page.getByText('趙先生 已改回待到，105 仍保留給這組')).toBeVisible()
     expect(await stored(page, 'F3')).toMatchObject({ status: 'confirmed', assignedTableId: '105' })
     expect(await table(page, '105')).toMatchObject({ status: 'reserved', currentBookingId: 'F3' })
