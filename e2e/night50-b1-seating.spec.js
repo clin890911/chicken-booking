@@ -455,3 +455,30 @@ test('B7 按錯「到了」→ 復原：booking＋table 都倒回（預配與鎖
   }
   record('B7', out)
 })
+
+test('帶位電話鍵盤：平板不蓋電話與桌圖，旋轉及手機仍可輸入、完成', async ({ page }) => {
+  await page.clock.setFixedTime(at('17:50'))
+  await seed(page, { tables: [T('102', 4, '1F', 100, 100)] })
+  await loginToOps(page)
+  await party(page, 3).click()
+  await mapTable(page, '102').click()
+  const phone = page.getByRole('textbox', { name: '電話' })
+  await phone.click()
+  const pad = page.getByRole('dialog', { name: '電話數字鍵盤' })
+  for (const [width, height] of [[1080, 700], [1024, 675], [1180, 820], [820, 1048], [390, 844]]) {
+    await page.setViewportSize({ width, height })
+    await expect(pad).toBeInViewport({ ratio: 1 })
+    if (width >= 768) {
+      await expect.poll(async () => {
+        const [p, f, m, l] = await Promise.all([pad, phone, page.getByTestId('ops-map-card'), page.getByTestId('ops-left-col')].map(el => el.boundingBox()))
+        return p.x >= l.x && p.x + p.width <= m.x && (p.y + p.height <= f.y || p.y >= f.y + f.height)
+      }).toBe(true)
+    }
+    await pad.getByRole('button', { name: '1', exact: true }).click()
+    await expect(pad.getByRole('button', { name: 'OK', exact: true })).toBeInViewport({ ratio: 1 })
+    await shot(page, `keypad-${width}`)
+  }
+  await pad.getByRole('button', { name: 'OK', exact: true }).click()
+  await expect(pad).toHaveCount(0)
+  await expect(phone).toHaveValue('11111')
+})

@@ -212,3 +212,23 @@ for (const phone of [{ name: '小手機', width: 375, height: 553, keyboard: 260
     })
   })
 }
+
+test.describe('iPad 現場橫向輸入', () => {
+  test.use({ viewport: { width: 1080, height: 736 }, hasTouch: true, timezoneId: 'Asia/Taipei' })
+
+  test('今日新增在備註輸入時，仍看得到輸入欄與確認鈕', async ({ page }) => {
+    await page.clock.setFixedTime(new Date('2026-12-26T12:05:00+08:00'))
+    await login(page)
+    await page.goto('/admin?tab=ops')
+    await page.getByRole('button', { name: /^今日/ }).first().tap()
+    await page.getByRole('button', { name: '＋ 新增今日訂位' }).tap()
+    const panel = page.getByTestId('quick-reserve-panel')
+    await panel.getByRole('button', { name: '王', exact: true }).tap()
+    await panel.getByRole('button', { name: '＋ 備註' }).tap()
+    const input = panel.getByLabel('備註', { exact: true })
+    await input.focus()
+    await page.evaluate(k => window.__keyboard(k), KEYBOARD)
+    await expect.poll(() => bottomOf(panel.getByRole('button', { name: /確認新增/ }))).toBeLessThanOrEqual(736 - KEYBOARD)
+    await expect(input).toBeInViewport({ ratio: 1 })
+  })
+})

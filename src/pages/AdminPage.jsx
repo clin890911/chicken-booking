@@ -1,3 +1,4 @@
+import { BookingReassignContext } from '../contexts/BookingReassignContext'
 import { useState, useEffect, useLayoutEffect, useRef, useMemo, useCallback } from 'react'
 import { useSearchParams } from 'react-router-dom'
 import Header from '../components/layout/Header'
@@ -156,6 +157,22 @@ export default function AdminPage() {
   // 改桌會同時寫 bookings 與 tables：沿用既有口徑（booking.update + table.update 都有才給入口；不新增權限字串）
   const canMoveTable = !!(can?.('booking.update') && can?.('table.update'))
 
+  // 提示顯示期間可能已經改期、被另一台裝置排桌或取消。點擊才取最新資料。
+  const reassignRef = useRef(null)
+  useLayoutEffect(() => {
+    reassignRef.current = updated => {
+      const current = bookings.find(b => b.id === updated.id)
+      if (!canMoveTable || !current || current.status !== 'confirmed' || current.assignedTableId ||
+          current.date !== updated.date || current.timeSlot !== updated.timeSlot || current.date < todayStr()) {
+        toast.info('訂位狀態已變動，請重新查看訂位')
+        return
+      }
+      handleAssignTable(current)
+    }
+    return () => { reassignRef.current = null }
+  }, [bookings, canMoveTable, handleAssignTable, toast])
+  const reassign = useCallback(updated => reassignRef.current?.(updated), [])
+
   // 訂位頁團體卡點擊 → 規劃頁開該團單詳情
   const handleOpenGroup = useCallback((group) => {
     setPendingGroupOpen({ groupId: group.id, date: group.date })
@@ -236,6 +253,7 @@ export default function AdminPage() {
           {/* 分頁切換不用 AnimatePresence mode="wait"（v11 exit 回呼遺失 bug，詳見 BookingPage） */}
           {/* 現場分頁＝一面式（不整頁捲動，捲動只發生在右側欄內）；其他分頁＝內容內部捲動、側邊欄固定。
               手機條件（phone:）現場頁改成內容區整頁捲（方向 A）；iPad 橫向不受影響。 */}
+          <BookingReassignContext.Provider value={canMoveTable ? reassign : null}>
           <div ref={contentRef} data-testid="admin-content" className={`animate-soft-enter flex-1 min-h-0 ${tab === 'ops' ? 'flex flex-col overflow-hidden phone:block phone:overflow-y-auto phone:overscroll-y-contain' : 'overflow-y-auto overscroll-y-contain'}`}>
               {tab === 'ops' && (
                 <OperationsView
@@ -272,6 +290,7 @@ export default function AdminPage() {
               )}
               {tab === 'settings' && <SettingsView onOpenCustomer={handleOpenCustomer} />}
           </div>
+          </BookingReassignContext.Provider>
           {/* 頁面底部固定操作列插槽（例：設定頁「儲存全部變更」）：位於捲動容器之外、BottomNav 之上。
               不用捲動容器內的 position:sticky——iPad Safari 在 overflow 捲動容器內的 sticky 元素
               捲動後點擊熱區會停在舊位置，造成「看得到儲存鈕卻按不到」。 */}

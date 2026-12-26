@@ -65,18 +65,23 @@ test('候位 9 位、無單桌可容 → 自動進併桌模式，確認後入座
   await expect(confirm).toBeEnabled()
   await confirm.click()
 
-  await expect(page.getByText(/訪客（候位 #3・9 位）併桌入座/)).toBeVisible()
+  await expect(page.getByTestId('walkin-seat')).toBeVisible()
+  await expect.poll(async () => (await backend.read()).waitlist[0]?.status).toBe('seated')
   const saved=await backend.read()
   expect(saved.waitlist[0].status).toBe('seated')
   expect(saved.bookings).toHaveLength(1)
-  expect(saved.bookings[0].guests).toBe(9)
-  expect(saved.tables.filter(t=>['105','109'].includes(t.number)).every(t=>t.status==='dining'&&t.currentBookingId===saved.bookings[0].id)).toBe(true)
+  expect(saved.bookings[0]).toMatchObject({ status: 'arrived', guests: 9 })
+  expect(saved.waitlist[0].bookingId).toBe(saved.bookings[0].id)
+  for (const n of ['105', '109']) {
+    expect(saved.tables.find(t => t.number === n)).toMatchObject({ status: 'dining', currentBookingId: saved.bookings[0].id })
+  }
 
   // 入座後不開桌況抽屜、直接切回「帶位」籤（店主指定 UX：候位客人選定位子後直接回帶位頁），
   // 不必再 ESC 收抽屜。切回「候位」籤即可看到列表已清空。
   await page.getByRole('button', { name: /^候位\s*\d*$/ }).click()
   // 候位列表清空（該筆已轉為 seated）
-  await expect(page.getByText('訪客')).toHaveCount(0)
+  await expect(page.getByText('目前無人候位')).toBeVisible()
+  await expect(page.getByTestId('queue-number')).toHaveCount(0)
 })
 
 test('併桌模式下把桌減到席數不足（擠一擠也不夠）→ 確認鈕鎖住並提示還差幾位', async ({ page }) => {
@@ -93,7 +98,7 @@ test('併桌模式下把桌減到席數不足（擠一擠也不夠）→ 確認�
   await page.locator('[data-table-number="105"]').first().click()
   await expect(page.getByRole('button', { name: /確認併桌入座/ })).toBeEnabled()
   await page.locator('[data-table-number="109"]').first().click()
-  await expect(page.getByText(/擠一擠也還差 \d+ 位/)).toBeVisible()
+  await expect(page.getByText('還差 5 位', { exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: /確認入座/ })).toBeDisabled()
   expect((await backend.db.collection('bookings').get()).empty).toBe(true)
   expect((await backend.db.collection('waitlist').doc('W-BIG').get()).data().status).toBe('waiting')
@@ -116,8 +121,8 @@ test('今日訂位籤的「＋ 新增今日訂位」→ 留在現場開內嵌面
 
   // 「其他日期」→ 訂位頁的「新增」子分頁，日期快選停在「今天」
   await page.getByRole('button', { name: '其他日期' }).click()
-  await expect(page.getByPlaceholder('0912345678')).toBeVisible()
-  await expect(page.getByRole('button', { name: /今天/ })).toBeVisible()
+  await expect(page.getByRole('textbox', { name: /^電話/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /^今天/ })).toHaveAttribute('aria-pressed', 'true')
 })
 
 // 驗收 v4-6：「其他日期」把面板已填、且完整表單 prefill 支援的欄位帶過去（姓名／電話／來源）

@@ -63,7 +63,12 @@ test('用戶端：驗證末碼 → 改時段 → 更新成功', async ({ page })
   await page.getByRole('button', { name: /修改日期/ }).click()
   // 選一個與原訂不同的時段（原 18:00 → 改 18:30）
   await page.getByRole('button', { name: /18:30/ }).click()
+  const sent = page.waitForRequest('**/guestUpdateBooking')
   await page.getByRole('button', { name: '確認修改' }).click()
+  expect((await sent).postDataJSON().patch).toEqual({
+    name: BOOKING.name, phone: BOOKING.phone, notes: BOOKING.notes,
+    date: DATE, timeSlot: '18:30', guests: 2,
+  })
 
   await expect(page.getByRole('heading', { name: '訂位已更新' })).toBeVisible()
   expect(linePushCalls).toBe(0)
@@ -73,10 +78,10 @@ test('用戶端：驗證末碼 → 取消訂位 → 取消成功', async ({ page
   await openAndVerify(page)
 
   await page.getByRole('button', { name: '取消訂位' }).click()
+  await expect(page.getByRole('button', { name: '確認取消訂位' })).toBeDisabled()
+  await expect(page.getByText(/座位將立即釋出/)).toBeVisible()
   await page.getByRole('button', { name: '行程改變' }).click()
   await page.getByRole('button', { name: '確認取消訂位' }).click()
-  // 危險操作確認對話框
-  await page.getByRole('button', { name: '確定取消' }).click()
 
   await expect(page.getByRole('heading', { name: '訂位已取消' })).toBeVisible()
   expect(linePushCalls).toBe(0)
@@ -126,4 +131,38 @@ test('用戶端改期：後端 closed（如抵達前不足 2 小時）的時段�
   await expect(page.getByRole('button', { name: /18:00/ })).toBeVisible()
   await expect(page.getByRole('button', { name: /18:30/ })).toHaveCount(0)
   await expect(page.getByRole('button', { name: /12:00/ })).toHaveCount(0)
+})
+
+test('客人直接修改備註，不需要先開過改期畫面，確認鈕保持可見', async ({ page }) => {
+  await page.setViewportSize({ width: 1024, height: 768 })
+  await openAndVerify(page)
+  await page.getByRole('button', { name: /修改聯絡資訊/ }).click()
+  await page.locator('textarea').fill('測試備註')
+  const submit = page.getByRole('button', { name: '確認修改' })
+  await expect(submit).toBeInViewport({ ratio: 1 })
+  const sent = page.waitForRequest('**/guestUpdateBooking')
+  await submit.click()
+  expect((await sent).postDataJSON().patch).toEqual({
+    name: BOOKING.name, phone: BOOKING.phone, notes: { ...BOOKING.notes, text: '測試備註' },
+  })
+  await expect(page.getByRole('heading', { name: '訂位已更新' })).toBeVisible()
+})
+
+test('客人改電話時不會把店員稍早改期的訂位改回舊日期、時段與人數', async ({ page }) => {
+  await openAndVerify(page)
+  await page.getByRole('button', { name: /修改聯絡資訊/ }).click()
+  const latest = { ...BOOKING, date: ymdPlusDays(5), timeSlot: '12:00', guests: 5, assignedTableId: 'T5' }
+  await page.route('**/guestUpdateBooking', route => {
+    const { patch } = route.request().postDataJSON()
+    return route.fulfill({ json: { ok: true, booking: { ...latest, ...patch } } })
+  })
+  await page.locator('input[type="tel"]').fill('0987654321')
+  const sent = page.waitForRequest('**/guestUpdateBooking')
+  await page.getByRole('button', { name: '確認修改' }).click()
+  expect((await sent).postDataJSON().patch).toEqual({
+    name: BOOKING.name, phone: '0987654321', notes: BOOKING.notes,
+  })
+  await expect(page.getByRole('heading', { name: '訂位已更新' })).toBeVisible()
+  await expect(page.locator('main')).toContainText('12:00')
+  await expect(page.locator('main')).toContainText('5 位')
 })

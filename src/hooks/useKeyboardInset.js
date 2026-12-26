@@ -29,7 +29,7 @@ export function keyboardOverlap(rectBottom, vv, layoutHeight) {
 
 const layoutHeightNow = () => Math.max(window.innerHeight, document.documentElement.clientHeight)
 
-export function useKeyboardInset(ref, { active = true, within = null, reveal = revealInScroller } = {}) {
+export function useKeyboardInset(ref, { active = true, within = null, viewport = false, reveal = revealInScroller } = {}) {
   const [inset, setInset] = useState(0)
   const [open, setOpen] = useState(false)
   const revealRef = useRef(reveal)
@@ -42,7 +42,7 @@ export function useKeyboardInset(ref, { active = true, within = null, reveal = r
       const el = (within && ref.current?.closest(within)) || ref.current
       const layoutHeight = layoutHeightNow()
       setOpen(!!el && isKeyboardOpen(vv, layoutHeight))
-      setInset(el ? keyboardOverlap(el.getBoundingClientRect().bottom, vv, layoutHeight) : 0)
+      setInset(el ? keyboardOverlap(viewport ? layoutHeight : el.getBoundingClientRect().bottom, vv, layoutHeight) : 0)
     }
     // 鍵盤開著時轉向：橫放可視區矮很多，原本看得到的欄位會被確認列蓋住 → 版面穩定後捲回來一次。
     let width = document.documentElement.clientWidth
@@ -69,7 +69,7 @@ export function useKeyboardInset(ref, { active = true, within = null, reveal = r
       window.removeEventListener('resize', afterTurn)
       window.removeEventListener('touchmove', stop)
     }
-  }, [ref, active, within])
+  }, [ref, active, within, viewport])
   // 把輸入中的欄位捲回看得到的地方，只在四個時機：鍵盤打開、換到下一欄、正在打字（填齊時確認鈕會變兩行、蓋到欄位）、轉向（見上）。
   // 不可跟著 inset 變動做：手指捲動時 Safari 會平移可視區、inset 一直變，那樣會把使用者捲走的畫面搶回來。
   useLayoutEffect(() => {
@@ -95,4 +95,23 @@ export function useKeyboardInset(ref, { active = true, within = null, reveal = r
     }
   }, [open, ref])
   return inset
+}
+
+// 客人頁整頁捲動，操作列貼在視窗下緣。只在鍵盤開啟或換欄位時讓出操作列的高度。
+export function useGuestActions(active = true) {
+  const root = useRef(null)
+  const actions = useRef(null)
+  const inset = useKeyboardInset(root, {
+    active, viewport: true,
+    reveal(el) {
+      const bar = actions.current
+      if (!bar) return
+      const rect = el.getBoundingClientRect()
+      const top = visibleTop(window.visualViewport) + 72
+      const bottom = bar.getBoundingClientRect().top - 8
+      const delta = Math.min(rect.top - top, Math.max(0, rect.bottom - bottom))
+      if (delta) window.scrollBy(0, delta)
+    },
+  })
+  return { root, actions, inset }
 }
