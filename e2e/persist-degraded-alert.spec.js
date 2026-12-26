@@ -24,7 +24,7 @@ import { describeLocalPersistIssue } from '../src/services/localStore.js'
 
 // 文案直接取自程式（toast 與設定頁警示列共用 describeLocalPersistIssue），不在這裡另抄一份：
 // PR #222 改寫文案時，這支測試還在找舊句子，三項全紅卻不是警示壞掉。這裡要守的是「有沒有跳出來」，
-// 用字由 tests/services/localStorageQuota.test.js 守。
+// 原因與已用量的用字由 tests/services/localStorageQuota.test.js 守（冒號後的說明句沒有測試逐字守）。
 // 開頭那段會插入「已用約 N KB」（執行期才知道），只比對冒號後固定的那段。
 const QUOTA_MESSAGE = describeLocalPersistIssue({ cause: 'quota' })
 const ALERT_TEXT = QUOTA_MESSAGE.slice(QUOTA_MESSAGE.indexOf('：') + 1)
