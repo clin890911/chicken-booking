@@ -103,3 +103,48 @@ test.describe('手機直向', () => {
     })).toBe(true)
   })
 })
+
+// 手機鍵盤打開：確認列要讓到鍵盤上方，正在打字的欄位也不可被確認列蓋住；捲到最底仍成立。
+for (const phone of [{ name: '小手機', width: 375, height: 553, keyboard: 260 }, { name: '大手機', width: 430, height: 740, keyboard: 336 }]) {
+  test.describe(`手機鍵盤 ${phone.name}`, () => {
+    test.use({ viewport: { width: phone.width, height: phone.height }, hasTouch: true })
+    test('訂位→新增：打字時確認鈕在鍵盤上方、欄位看得到、能建立', async ({ page }) => {
+      await login(page)
+      await page.goto('/admin?tab=bookings')
+      await page.getByRole('button', { name: '新增', exact: true }).click()
+      // 「雲端同步未啟用」橫幅只有本機開發模式才有，占 130px；移掉才是正式站的版面
+      await page.getByText('雲端同步未啟用').locator('..').evaluate(e => e.remove())
+      await page.getByTestId('quick-date-row').getByRole('button').nth(4).click()
+      await page.getByRole('button', { name: /^18:00/ }).click()
+      const confirm = page.getByRole('button', { name: /確認新增/ })
+      const clickable = (loc) => loc.evaluate(e => {
+        const r = e.getBoundingClientRect()
+        return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2))
+      })
+      const aboveKeyboard = async (field) => {
+        await expect.poll(() => bottomOf(confirm)).toBeLessThanOrEqual(phone.height - phone.keyboard)
+        await expect.poll(async () => {
+          const f = await field.boundingBox(); const c = await confirm.boundingBox()
+          return f.y >= 0 && f.y + f.height <= c.y
+        }).toBe(true)
+        expect(await clickable(confirm)).toBe(true)
+        expect(await clickable(field)).toBe(true)
+      }
+      const tel = page.getByPlaceholder('0912345678'), name = page.getByPlaceholder('王小姐'), note = page.getByPlaceholder(/靠窗/)
+      await tel.focus()
+      await page.evaluate((k) => window.__keyboard(k), phone.keyboard)
+      await tel.pressSequentially('0933111222'); await aboveKeyboard(tel)
+      // 鍵盤開著直接換欄
+      await name.evaluate(e => e.focus({ preventScroll: true })); await name.pressSequentially('測試客'); await aboveKeyboard(name)
+      // 最底下的備註欄：捲到底時確認列也不可掉回鍵盤後面
+      await note.evaluate(e => e.focus({ preventScroll: true })); await aboveKeyboard(note)
+      await page.getByTestId('admin-content').evaluate(e => { e.scrollTop = e.scrollHeight })
+      await expect.poll(() => bottomOf(confirm)).toBeLessThanOrEqual(phone.height - phone.keyboard)
+      await confirm.click()
+      await expect(page.getByText(/測試客 2 位 · .*18:00 已建立/)).toBeVisible()
+      // 收鍵盤 → 回到底部
+      await page.evaluate(() => window.__keyboard(0))
+      await expect.poll(() => bottomOf(confirm)).toBeGreaterThan(phone.height - 160)
+    })
+  })
+}
