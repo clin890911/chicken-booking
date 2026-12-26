@@ -646,7 +646,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
       {editingBooking && booking && <EditBookingModal booking={booking} onClose={() => setEditingBooking(false)} />}
 
       {/* Walk-in Modal */}
-      <Modal open={showWalkIn} onClose={() => setShowWalkIn(false)} title={`${table.number} · 散客入座`} footer={
+      <Modal pinFooter open={showWalkIn} onClose={() => setShowWalkIn(false)} title={`${table.number} · 散客入座`} footer={
         <>
           <button onClick={() => setShowWalkIn(false)} className={SEAT_SECONDARY}>取消</button>
           <button onClick={handleWalkIn} disabled={walkInLocked} className={SEAT_PRIMARY}>確認入座</button>
@@ -674,7 +674,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
       </Modal>
 
       {/* Block Modal */}
-      <Modal open={showBlock} onClose={() => setShowBlock(false)} title={`${table.number} · 設為不可用`} footer={
+      <Modal pinFooter open={showBlock} onClose={() => setShowBlock(false)} title={`${table.number} · 設為不可用`} footer={
         <>
           <button onClick={() => setShowBlock(false)} className="btn-secondary px-4 py-2">取消</button>
           <button onClick={handleBlock} className="btn-primary px-4 py-2">確認</button>
@@ -687,7 +687,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
       </Modal>
 
       {/* Outage Modal（維修停用，按日期、扣容量） */}
-      <Modal open={showOutage} onClose={() => setShowOutage(false)} title={`${table.number} · 維修停用`} footer={
+      <Modal pinFooter open={showOutage} onClose={() => setShowOutage(false)} title={`${table.number} · 維修停用`} footer={
         <>
           <button onClick={() => setShowOutage(false)} className="btn-secondary px-4 py-2">取消</button>
           <button onClick={handleSetOutage} className="btn-primary px-4 py-2">確認停用</button>

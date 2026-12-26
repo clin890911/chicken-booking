@@ -89,7 +89,7 @@ for (const [w, h] of [[1180, 820], [1180, 740]]) {
     await expect(sheet).toHaveCount(0)
 
     // ── 編輯彈窗（已入座）：只有人數＋備註 ──
-    await seated.getByRole('button', { name: '改人數／備註' }).click()
+    await seated.getByRole('button', { name: '人數／備註', exact: true }).click()
     await expect(sheet.getByText('改人數／備註 · 陳小姐')).toBeVisible()
     await expect(sheet.getByText('大人')).toBeVisible()
     await expect(sheet.getByLabel('訂位備註')).toBeVisible()

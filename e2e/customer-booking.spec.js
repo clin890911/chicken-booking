@@ -149,11 +149,11 @@ test.describe('手機版 @mobile', () => {
     // 等今天的可訂時段載入
     await expect(page.getByRole('button', { name: /12:00 抵達/ })).toBeVisible()
 
-    // 換日期：點月曆上的「明天」（cell 的 aria-label 由 dayLabel 組成，必為可預訂）
+    // 換日期：點月曆上的「明天」（cell 的 aria-label 由 dayLabel 組成，必為可選）
     const tomorrow = new Date()
     tomorrow.setDate(tomorrow.getDate() + 1)
     const weekday = ['日', '一', '二', '三', '四', '五', '六'][tomorrow.getDay()]
-    await page.getByRole('button', { name: `${tomorrow.getMonth() + 1}/${tomorrow.getDate()} (${weekday})，可預訂` }).click()
+    await page.getByRole('button', { name: `${tomorrow.getMonth() + 1}/${tomorrow.getDate()} (${weekday})，可選` }).click()
 
     // 換日期會清空已選時段 → 底欄 CTA 退回 disabled 狀態
     await expect(bar.getByRole('button', { name: '請先選擇可訂時段' })).toBeDisabled()

@@ -47,7 +47,7 @@ export default function GroupRescheduleModal({ open, group, onClose, onConfirm }
   if (!group) return null
 
   return (
-    <Modal open={open} onClose={handleClose} title={`團體改期 · ${group.agencyName || '（未填旅行社）'}`} footer={
+    <Modal pinFooter open={open} onClose={handleClose} title={`團體改期 · ${group.agencyName || '（未填旅行社）'}`} footer={
       <>
         <button onClick={handleClose} className="btn-secondary px-4 py-2">取消</button>
         <button onClick={handleConfirm} disabled={!canConfirm}

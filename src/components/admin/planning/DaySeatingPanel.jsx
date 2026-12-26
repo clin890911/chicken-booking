@@ -91,6 +91,9 @@ export default function DaySeatingPanel({
   const [activeKey, setActiveKey] = useState(null) // 'b:<bookingId>' | 'g:<groupId>:<batchId>'
   const [editing, setEditing] = useState(false)    // 排位中（地圖可點選桌）
   const [picked, setPicked] = useState([])         // 已選桌（併桌累加）
+  // 連排只省單桌預配的確認，客人與桌號仍由店員逐筆點選。換日一律關閉。
+  const [rapid, setRapid] = useState(false)
+  const [lastQuick, setLastQuick] = useState(null)
   const [clock, setClock] = useState(0)            // 確認時跨過鎖桌門檻 → 重算可選桌（見 confirm）
   const listRef = useRef(null)
 
@@ -137,6 +140,8 @@ export default function DaySeatingPanel({
   useEffect(() => {
     if (defaultedFor.current === date) return
     defaultedFor.current = date
+    setRapid(false)
+    setLastQuick(null)
     const sid = defaultSeatingId(list)
     if (sid) setSeatingId(sid)
     setListFilter(ALL_DAY)
@@ -181,6 +186,8 @@ export default function DaySeatingPanel({
 
   const evalPick = assignMode ? evaluatePick({ booking: activeBooking, picked, free, tables, date, settings }) : null
 
+  // 有鎖桌副作用、已有桌號或已開始併桌時，一律走原本確認。
+  const quickPick = rapid && assignMode && activeItem.state === 'unassigned' && assignKind === 'preassign' && !picked.length
   const [pickErr, setPickErr] = useState('')
   useEffect(() => { setPickErr('') }, [activeKey, assignMode])
   const handleTableClick = (number) => {
@@ -196,6 +203,10 @@ export default function DaySeatingPanel({
         return toast.error(err)
       }
       setPickErr('')
+      if (quickPick) {
+        const ev = evaluatePick({ booking: activeBooking, picked: [n], free, tables, date, settings })
+        if (ev.ok && !ev.squeezed) return confirm([n], true)
+      }
       return setPicked(prev => [...prev, n])
     }
     // 非排位中：點桌＝選中坐在這桌的那筆
@@ -205,43 +216,57 @@ export default function DaySeatingPanel({
     if (showHint) toast.info('先點清單上的客人，再選桌')
   }
 
-  const confirm = () => {
+  const confirm = (selection, quick = false) => {
     if (!assignMode) return
     const b = activeBooking
     // 選桌期間跨過鎖桌門檻（同現場頁 confirmWalkinMulti）：先重算可選桌與語意，讓店員再確認，不以舊口徑寫入
     const kindNow = isToday ? lockKindFor({ date, timeSlot: b.timeSlot }) : 'preassign'
     if (kindNow !== assignKind) {
+      setPicked(selection)
       setClock(c => c + 1)
       return toast.info('已接近用餐時段，配桌將鎖桌；請確認更新後的可選桌，再按確認')
     }
-    const ev = evaluatePick({ booking: b, picked, free, tables, date, settings })
+    const ev = evaluatePick({ booking: b, picked: selection, free, tables, date, settings })
     if (!ev.ok) return toast.error(ev.error)
     const wasUnassigned = activeItem.state === 'unassigned'
     if (isToday && !wasUnassigned) {
       // 今天改桌：現場改桌同一支（自己判斷鎖桌時機、只釋放本筆持有的桌、雙寫失敗會還原）
-      const r = replacePendingBookingTables(b.id, picked)
+      const r = replacePendingBookingTables(b.id, selection)
       if (!r?.ok) return toast.error('改桌失敗：' + (r?.error || '未知錯誤'))
     } else if (assignKind === 'hold') {
       // 今天、離用餐 ≤ 30 分：現場指派同一支（此刻空桌才行，桌況鎖成 reserved）
-      const r = assignBookingTablesMulti(b.id, picked)
+      const r = assignBookingTablesMulti(b.id, selection)
       if (!r?.ok) return toast.error('配桌失敗：' + (r?.error || '未知錯誤'))
     } else {
-      const ok = picked.length === 1 ? preassignBookingTable(b.id, picked[0]) : preassignBookingTables(b.id, picked)
-      if (!ok) return toast.error('配桌失敗：訂位不存在（可能已被其他裝置刪除）')
+      const saved = quick ? preassignBookingTable(b.id, selection[0], b)
+        : selection.length === 1 ? preassignBookingTable(b.id, selection[0]) : preassignBookingTables(b.id, selection)
+      if (!saved) {
+        if (quick) selectItem(null)
+        return toast.error(quick ? '訂位已異動，未配桌，請重新選客' : '配桌失敗：訂位不存在（可能已被其他裝置刪除）')
+      }
+      if (quick) setLastQuick(saved)
     }
     const tail = ev.squeezed ? `（擠一擠超坐 ${ev.need - ev.seats} 位）` : ''
-    const how = assignKind === 'hold' ? `已${picked.length > 1 ? '併桌' : ''}指派並鎖桌 ${picked.join(' + ')}`
-      : isToday ? `已${picked.length > 1 ? '併桌' : ''}預配 ${picked.join(' + ')}（桌子現在仍可帶位）`
-        : `已${picked.length > 1 ? '併桌' : ''}配到 ${picked.join(' + ')}`
-    toast.success(`${b.name}（${ev.need} 位）${how}${tail}`)
+    const how = assignKind === 'hold' ? `已${selection.length > 1 ? '併桌' : ''}指派並鎖桌 ${selection.join(' + ')}`
+      : isToday ? `已${selection.length > 1 ? '併桌' : ''}預配 ${selection.join(' + ')}（桌子現在仍可帶位）`
+        : `已${selection.length > 1 ? '併桌' : ''}配到 ${selection.join(' + ')}`
+    if (!quick) toast.success(`${b.name}（${ev.need} 位）${how}${tail}`)
     // 排完一筆：不跳下一筆。新配桌回到未選取（留在原場次與捲動位置）；改桌留在原筆（顯示它的新桌）
     setEditing(false); setPicked([])
     if (wasUnassigned) {
       setActiveKey(null)
       const othersPending = allItems.some(i => i.kind === 'walkin' && i.state === 'unassigned'
         && EDITABLE_STATUSES.includes(i.booking.status) && i.booking.id !== b.id)
-      if (!othersPending) toast.info('這天的散客都配好桌了')
+      if (!othersPending && !quick) toast.info('這天的散客都配好桌了')
     }
+  }
+
+  const undoQuick = () => {
+    if (!lastQuick || !canPreassign || isPast || dayClosed) return
+    const cleared = clearBookingPreassign(lastQuick.id, lastQuick)
+    setLastQuick(null)
+    if (!cleared) return toast.error('這筆配桌已變更，無法復原，請查看最新桌況')
+    toast.success(`已復原 ${lastQuick.name} 的配桌（${lastQuick.assignedTableId}）`)
   }
 
   const startMove = () => {
@@ -457,13 +482,38 @@ export default function DaySeatingPanel({
 
         {/* 右：排位橫幅＋該場次桌況圖（sticky：清單捲動時留在眼前） */}
         <div className="md:sticky md:top-[64px] space-y-2">
-          {showHint && (
-            <div data-testid="seat-hint" role="status" className="flex items-center gap-2 rounded-xl bg-orange-50 border border-orange-200 px-3 py-2 text-[13px] font-semibold text-orange-900">
-              <Armchair size={16} className="shrink-0" aria-hidden="true" />
-              <span>點清單上的客人開始排位</span>
+          {canPreassign && !isPast && !dayClosed && (showHint || lastQuick || rapid) && (
+            <div className="flex flex-wrap items-center gap-2 text-[13px] font-bold text-chicken-brown">
+              <button type="button" aria-label="快速連排" aria-pressed={rapid} onClick={() => setRapid(v => !v)}
+                className={`${BTN} ${rapid ? 'bg-emerald-800 text-white' : PLAIN}`}>
+                {rapid && <Check size={16} aria-hidden="true" />}快速連排{rapid ? '中' : ''}
+              </button>
+              {quickPick ? (
+                <div ref={bannerRef} data-testid="seat-banner" className="flex flex-1 items-center min-w-[13rem] rounded-xl bg-orange-700 text-white pl-3">
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm">{activeBooking.name} · {activeBooking.guests} 位 · {activeBooking.timeSlot}</div>
+                    <div className="text-xs">{free.length ? '點座位足夠的空桌立即預配' : '這個時段沒有可用的空桌了'}</div>
+                  </div>
+                  <button type="button" onClick={() => selectItem(null)} aria-label="取消排位" className="tap inline-flex items-center justify-center w-11 h-11 rounded-lg bg-white/15"><X size={18} aria-hidden="true" /></button>
+                </div>
+              ) : showHint ? (
+                <div data-testid="seat-hint" role="status" className="flex flex-1 items-center gap-2 rounded-xl bg-orange-50 border border-orange-200 px-3 py-2 text-[13px] font-semibold text-orange-900">
+                  <Armchair size={16} className="shrink-0" aria-hidden="true" />
+                  <span>{rapid ? '點下一組，再點空桌直接預配' : '點清單上的客人開始排位'}</span>
+                </div>
+              ) : null}
+              {lastQuick && (
+                <div className="flex items-center gap-1 ml-auto">
+                  <span role="status" className="max-w-[10rem] truncate">{lastQuick.name} · 已配 {lastQuick.assignedTableId}</span>
+                  <button type="button" onClick={undoQuick} className={`${BTN} ${PLAIN}`}>復原配桌</button>
+                </div>
+              )}
             </div>
           )}
-          {assignMode && (
+          {quickPick && pickErr && (
+            <div role="alert" data-testid="pick-conflict" className="rounded-lg bg-white px-2.5 py-1.5 text-[13px] font-bold text-red-600">{pickErr}</div>
+          )}
+          {assignMode && !quickPick && (
             <div ref={bannerRef} data-testid="seat-banner" className="lg-mode bg-orange-700 text-white px-3 py-2 rounded-xl space-y-1.5">
               <div className="flex items-center gap-2 flex-wrap">
                 <Armchair size={18} aria-hidden="true" />
@@ -485,7 +535,7 @@ export default function DaySeatingPanel({
                     ? <>已選：<span className="tabular-nums">{picked.join(' + ')}</span>{evalPick?.short > 0 && <span className="ml-2">— 擠一擠也還差 {evalPick.short} 位</span>}</>
                     : free.length ? '點地圖上框起來的空桌（可點多張同層小桌併桌）' : '這個時段沒有可用的空桌了'}
                 </div>
-                <button type="button" onClick={confirm} disabled={!evalPick?.ok}
+                <button type="button" onClick={() => confirm(picked)} disabled={!evalPick?.ok}
                   className={`tap inline-flex items-center gap-1 min-h-[44px] px-4 rounded-lg text-sm font-bold whitespace-nowrap ${evalPick?.ok ? 'bg-white text-emerald-800' : 'bg-white/30 text-white cursor-not-allowed'}`}>
                   <Check size={16} strokeWidth={2.6} aria-hidden="true" />{picked.length > 1 ? '確認併桌' : '確認'}
                 </button>

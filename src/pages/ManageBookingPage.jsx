@@ -16,7 +16,9 @@ import {
   Users,
 } from 'lucide-react'
 import { Button, Input, Textarea, Badge, SlotSkeleton } from '../components/ui'
-import { useConfirm, useToast } from '../components/ui/Toast'
+import { createPortal } from 'react-dom'
+import { useGuestActions } from '../hooks/useKeyboardInset'
+import { useToast } from '../components/ui/Toast'
 import { useBooking } from '../contexts/BookingContext'
 import { trackEvent } from '../services/analytics'
 import { bookingParams } from '../utils/analyticsSanitize'
@@ -42,7 +44,6 @@ export default function ManageBookingPage() {
   const token = searchParams.get('token') || ''
   const { settings, refresh } = useBooking()
   const toast = useToast()
-  const confirm = useConfirm()
 
   const [tail, setTail] = useState('')
   const [access, setAccess] = useState(null)
@@ -51,6 +52,8 @@ export default function ManageBookingPage() {
   const [mode, setMode] = useState('home')
   const [error, setError] = useState('')
   const [busy, setBusy] = useState(false)
+  const editing = ['schedule', 'details', 'cancel'].includes(mode)
+  const { root, actions, inset } = useGuestActions(editing)
   const [cancelReason, setCancelReason] = useState('')
   const [cancelOther, setCancelOther] = useState('')
   const [loadingRemote, setLoadingRemote] = useState(true)
@@ -62,6 +65,8 @@ export default function ManageBookingPage() {
       setAccess(null)
       setTail('')
       setMode('home')
+      setCancelReason('')
+      setCancelOther('')
       setError('')
       const remote = await guestGetBooking(id, token).catch(err => ({ ok: false, error: err.message }))
       if (cancelled) return
@@ -164,6 +169,8 @@ export default function ManageBookingPage() {
   const resetForm = () => {
     setForm(toForm(booking))
     setMode('home')
+    setCancelReason('')
+    setCancelOther('')
     setError('')
   }
 
@@ -173,18 +180,25 @@ export default function ManageBookingPage() {
     if (errs) return setError(errs)
     if (!changed) return setError('目前沒有修改內容')
 
-    const selectedSlot = slots.find(s => s.time === form.timeSlot)
-    if (selectedSlot?.closed) return setError('此時段已停止線上改期，請改選其他時段或來電洽詢')
-    if (!selectedSlot || selectedSlot.full) return setError('此時段目前已無足夠座位，請改選其他時段')
+    // 改聯絡資料不會載入時段，只有調整座位需求才檢查新時段。
+    if (mode === 'schedule') {
+      const selectedSlot = slots.find(s => s.time === form.timeSlot)
+      if (selectedSlot?.closed) return setError('此時段已停止線上改期，請改選其他時段或來電洽詢')
+      if (!selectedSlot || selectedSlot.full) return setError('此時段目前已無足夠座位，請改選其他時段')
+    }
 
     setBusy(true)
     try {
       const patch = {
         name: form.name.trim(),
         phone: form.phone.trim(),
-        guests: Number(form.guests),
-        date: form.date,
-        timeSlot: form.timeSlot,
+        // 只修聯絡資料時，日期、人數與時段由後端沿用目前訂位，避免覆寫店員剛改的安排。
+        // 改期仍保留完整聯絡資料與備註，現有後端省略 notes 時會清空備註。
+        ...(mode === 'schedule' ? {
+          guests: Number(form.guests),
+          date: form.date,
+          timeSlot: form.timeSlot,
+        } : {}),
         notes: {
           pet: !!form.notes.pet,
           child: !!form.notes.child,
@@ -212,16 +226,9 @@ export default function ManageBookingPage() {
   }
 
   const cancelBooking = async () => {
-    if (!access?.ok) return
+    if (busy || !access?.ok) return
     const reason = cancelReason === '其他' ? cancelOther.trim() : cancelReason
     if (!reason) return setError('請選擇取消原因')
-
-    const ok = await confirm('取消後此訂位會釋出，若要重新安排需重新訂位。確定取消嗎？', {
-      title: '取消訂位',
-      confirmLabel: '確定取消',
-      danger: true,
-    })
-    if (!ok) return
 
     setBusy(true)
     try {
@@ -270,8 +277,12 @@ export default function ManageBookingPage() {
 
   return (
     <Shell>
-      <div className="animate-soft-enter space-y-4">
-        <BookingHero booking={booking} editable={editable} />
+      <div ref={root} className="animate-soft-enter space-y-4">
+        {editing ? (
+          <p className="surface px-4 py-3 text-sm font-bold text-chicken-brown">
+            原訂位　{dayLabel(booking.date)} {booking.timeSlot} · {booking.guests} 位
+          </p>
+        ) : <BookingHero booking={booking} editable={editable} />}
 
         {!access?.ok ? (
           <VerifyPanel tail={tail} setTail={setTail} verify={verify} error={error} />
@@ -289,14 +300,14 @@ export default function ManageBookingPage() {
             )}
             {mode === 'schedule' && (
               <section key="schedule" className="animate-soft-enter surface space-y-5 p-5">
-                <SectionHead icon={CalendarDays} title="修改日期、時間與人數" hint="像重新訂位一樣選擇新時段，送出前會再次確認。" />
+                <SectionHead icon={CalendarDays} title="修改日期、時間與人數" hint="選好新時段後，按「確認修改」即可儲存。" />
                 <div className="grid gap-3 sm:grid-cols-2">
                   <Input label="用餐日期" type="date" min={todayStr()} max={maxDate} value={form.date} onChange={e => set('date', e.target.value)} />
                   <Input label="用餐人數" type="number" min="1" max="12" value={form.guests} onChange={e => set('guests', e.target.value)} />
                 </div>
                 <SlotGrid groupedSlots={groupedSlots} value={form.timeSlot} loading={slotsLoading} error={slotsError} onChange={(time) => set('timeSlot', time)} />
                 <BeforeAfter before={booking} after={form} />
-                <FooterActions busy={busy} changed={changed} error={error} onBack={resetForm} onSubmit={submit} />
+                <FooterActions actions={actions} inset={inset} busy={busy} changed={changed && !!form.timeSlot} error={error} onBack={resetForm} onSubmit={submit} />
               </section>
             )}
             {mode === 'details' && (
@@ -325,7 +336,7 @@ export default function ManageBookingPage() {
                 </div>
                 <Textarea label="備註" value={form.notes.text} onChange={e => set('notes', { ...form.notes, text: e.target.value })} />
                 <BeforeAfter before={booking} after={form} compact />
-                <FooterActions busy={busy} changed={changed} error={error} onBack={resetForm} onSubmit={submit} />
+                <FooterActions actions={actions} inset={inset} busy={busy} changed={changed && !!form.timeSlot} error={error} onBack={resetForm} onSubmit={submit} />
               </section>
             )}
             {mode === 'cancel' && (
@@ -336,7 +347,7 @@ export default function ManageBookingPage() {
                     <button
                       key={reason}
                       type="button"
-                      onClick={() => setCancelReason(reason)}
+                      disabled={busy} aria-pressed={cancelReason === reason} onClick={() => setCancelReason(reason)}
                       className={`rounded-xl border-2 px-4 py-3 text-left text-sm font-black transition-all ${
                         cancelReason === reason ? 'border-chicken-red bg-chicken-red text-white' : 'border-chicken-brown/15 bg-white text-chicken-brown'
                       }`}
@@ -348,14 +359,10 @@ export default function ManageBookingPage() {
                 {cancelReason === '其他' && (
                   <Textarea label="其他原因" value={cancelOther} onChange={e => setCancelOther(e.target.value)} placeholder="請簡短說明取消原因" />
                 )}
-                {error && <ErrorText>{error}</ErrorText>}
-                <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-                  <button type="button" onClick={resetForm} className="btn-secondary">返回</button>
-                  <button type="button" disabled={busy} onClick={cancelBooking} className="inline-flex items-center justify-center gap-2 rounded-2xl bg-chicken-red px-5 py-3 text-sm font-black text-white shadow-sm disabled:opacity-50">
-                    <Trash2 size={16} />
-                    {busy ? '取消中...' : '確認取消訂位'}
-                  </button>
-                </div>
+                <FooterActions actions={actions} inset={inset} busy={busy} error={error}
+                  changed={Boolean(cancelReason === '其他' ? cancelOther.trim() : cancelReason)}
+                  warning={`確定取消 ${dayLabel(booking.date)} ${booking.timeSlot} 的 ${booking.guests} 位訂位？座位將立即釋出。`}
+                  onBack={resetForm} onSubmit={cancelBooking} />
               </section>
             )}
             {mode === 'success' && <SuccessPanel key="success" booking={booking} settings={settings} onBack={() => setMode('home')} />}
@@ -614,15 +621,26 @@ function CompareBox({ title, data, muted }) {
   )
 }
 
-function FooterActions({ busy, changed, error, onBack, onSubmit }) {
+function FooterActions({ actions, inset, busy, changed, error, onBack, onSubmit, warning }) {
+  // 避開表單進場動畫的 transform，讓 fixed 一律對齊視窗。
   return (
-    <div className="space-y-3">
-      {error && <ErrorText>{error}</ErrorText>}
-      <div className="grid gap-2 sm:grid-cols-[1fr_auto]">
-        <button type="button" onClick={onBack} className="btn-secondary">返回</button>
-        <Button disabled={busy || !changed} onClick={onSubmit}>{busy ? '儲存中...' : '確認修改'}</Button>
-      </div>
-    </div>
+    <>
+      <div aria-hidden="true" style={{ height: inset + (warning ? 120 : 80) }} />
+      {createPortal(
+        <div ref={actions} style={{ bottom: inset }} className="fixed inset-x-0 z-30 border-t border-chicken-brown/10 bg-white safe-bottom">
+          <div className="mx-auto max-w-3xl space-y-2 px-4 py-3">
+            {error && <ErrorText>{error}</ErrorText>}
+            {warning && <p className="text-sm font-bold text-chicken-red">{warning}</p>}
+            <div className="grid grid-cols-[auto_1fr] gap-2">
+              <button type="button" disabled={busy} onClick={onBack} className="btn-secondary">{warning ? '保留訂位' : '返回'}</button>
+              <Button disabled={busy || !changed} onClick={onSubmit}>
+                {warning ? (busy ? '取消中...' : '確認取消訂位') : (busy ? '儲存中...' : '確認修改')}
+              </Button>
+            </div>
+          </div>
+        </div>, document.body,
+      )}
+    </>
   )
 }
 

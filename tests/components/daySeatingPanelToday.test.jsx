@@ -450,3 +450,55 @@ describe('選著客人時改了時段', () => {
     expect(rowOf('陳先生')).toBeFalsy()
   })
 })
+
+describe('快速連排只省安全單桌的確認', () => {
+  const enable = () => act(() => container.querySelector('button[aria-label="快速連排"]').click())
+
+  it('鎖桌與切換日期都保留確認，不延用連排', () => {
+    setup({ tables: [TABLE('105')], bookings: [BK('A', '近客', TODAY, '12:00'), BK('B', '遠客', FUTURE, '12:00')] })
+    mount({ date: TODAY })
+    enable()
+    act(() => rowOf('近客').click())
+    clickTable('105')
+    expect(ctx.assignBookingTablesMulti).not.toHaveBeenCalled()
+    act(() => btn('確認').click())
+    expect(ctx.assignBookingTablesMulti).toHaveBeenCalledWith('A', ['105'])
+    render({ date: FUTURE })
+    act(() => rowOf('遠客').click())
+    clickTable('105')
+    expect(ctx.preassignBookingTable).not.toHaveBeenCalled()
+    expect(btn('確認').disabled).toBe(false)
+  })
+
+  it('重疊桌不能選，擠坐或併桌要再確認', () => {
+    setup({
+      tables: [TABLE('105'), TABLE('106'), TABLE('107')],
+      bookings: [BK('A', '大組', FUTURE, '12:00', { guests: 5 }), BK('B', '預配', FUTURE, '12:00', { assignedTableId: '107' })],
+    })
+    mount({ date: FUTURE })
+    enable()
+    act(() => rowOf('大組').click())
+    clickTable('107')
+    expect(container.querySelector('[data-testid="pick-conflict"]').textContent).toContain('已有預配')
+    clickTable('105')
+    expect(container.querySelector('[data-testid="squeeze-badge"]')).toBeTruthy()
+    expect(ctx.preassignBookingTable).not.toHaveBeenCalled()
+    clickTable('106')
+    expect(ctx.preassignBookingTables).not.toHaveBeenCalled()
+    act(() => btn('確認併桌').click())
+    expect(ctx.preassignBookingTables).toHaveBeenCalledWith('A', ['105', '106'])
+  })
+
+  it('選客後剛跨鎖桌門檻，保留選桌並重新確認', () => {
+    setup({ tables: [TABLE('105')], bookings: [BK('A', '近客', TODAY, '12:15')] })
+    mount({ date: TODAY })
+    enable()
+    act(() => rowOf('近客').click())
+    vi.setSystemTime(new Date(2026, 10, 2, 11, 46))
+    clickTable('105')
+    expect(ctx.preassignBookingTable).not.toHaveBeenCalled()
+    expect(ctx.assignBookingTablesMulti).not.toHaveBeenCalled()
+    act(() => btn('確認').click())
+    expect(ctx.assignBookingTablesMulti).toHaveBeenCalledWith('A', ['105'])
+  })
+})

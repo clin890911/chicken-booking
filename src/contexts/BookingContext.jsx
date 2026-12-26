@@ -797,10 +797,37 @@ export function BookingProvider({ children }) {
   // 統一座位地圖的「預先配桌」：僅在 booking 上記錄 assignedTableId（per-date），
   // ★ 不更動 live tables（currentBookingId/status），故未來日期預排不會誤佔今日現場桌況。
   // 到店當天仍走現場「指派桌」流程把實體桌設為 reserved/dining。
-  const preassignBookingTable = (bookingId, tableNumber) => { const b = bookingService.assignTable(bookingId, tableNumber); refresh(); syncCloudSoon(); return b }
+  // 快速連排與復原都要重讀本機正本，防止覆寫畫面尚未反映的報到、改桌或改單。
+  const matchesQuickBooking = (fresh, expected) => fresh && ['confirmed', 'pending'].includes(fresh.status)
+    && !fresh.extraTableIds?.length && !expected.extraTableIds?.length
+    && ['id', 'updatedAt', 'operationalVersion', 'version', 'status', 'date', 'timeSlot', 'guests', 'assignedTableId']
+      .every(k => fresh[k] === expected[k])
+  const preassignBookingTable = (bookingId, tableNumber, expected) => {
+    if (expected && (expected.assignedTableId || !matchesQuickBooking(bookingService.getById(bookingId), expected))) {
+      refresh()
+      return null
+    }
+    const b = bookingService.assignTable(bookingId, tableNumber)
+    refresh()
+    syncCloudSoon()
+    return b
+  }
   // 大組併桌的預先配桌：主桌 + 額外桌一起記在 booking（同樣不動 live tables）。
   const preassignBookingTables = (bookingId, tableNumbers) => { const b = bookingService.assignTables(bookingId, tableNumbers); refresh(); syncCloudSoon(); return b }
-  const clearBookingPreassign = (bookingId) => { const b = bookingService.unassignTable(bookingId); refresh(); syncCloudSoon(); return b }
+  const clearBookingPreassign = (bookingId, expected) => {
+    if (expected) {
+      const fresh = bookingService.getById(bookingId)
+      const t = expected.assignedTableId && tableService.getByNumber(expected.assignedTableId)
+      if (!matchesQuickBooking(fresh, expected) || !t || String(t.currentBookingId) === String(bookingId)) {
+        refresh()
+        return null
+      }
+    }
+    const b = bookingService.unassignTable(bookingId)
+    refresh()
+    syncCloudSoon()
+    return b
+  }
   // 覆蓋預配後，把被覆蓋那筆的桌號解除（它仍持有的 reserved 桌一併釋出）。見 seatingService.releaseOverriddenAssignment。
   const releaseOverriddenAssignment = (bookingId) => {
     const r = seatingService.releaseOverriddenAssignment(bookingId)

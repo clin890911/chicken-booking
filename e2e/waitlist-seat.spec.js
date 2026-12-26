@@ -11,7 +11,7 @@ test.beforeEach(async ({ page }) => {
   await page.route('**/src/services/firebase.js*', route => route.fulfill({ contentType: 'application/javascript', body: FIREBASE_STUB }))
 })
 
-test('管理端：現場頁內 取號 → 叫號 → 入座（人工選桌確認）→ 入座成功', async ({ page }) => {
+test('管理端：現場頁內 取號 → 叫號 → 入座（無衝突單桌點桌即入座）→ 入座成功', async ({ page }) => {
   // 登入
   await page.goto('/admin')
 
@@ -32,25 +32,28 @@ test('管理端：現場頁內 取號 → 叫號 → 入座（人工選桌確認
   // 叫號
   await page.getByRole('button', { name: '叫號', exact: true }).click()
 
+  await expect.poll(async () => (await backend.read()).waitlist[0]?.status).toBe('called')
+
   // 入座 → 頁內直接進入「候位入座」模式（不再跨分頁）
   await page.getByRole('button', { name: '入座', exact: true }).click()
   await expect(page.getByText(/候位入座：陳先生/)).toBeVisible()
 
-  // 讀建議桌號 → 點該桌 → 人工選桌確認 → 入座成功
+  // 讀建議桌號 → 點該桌。安全單桌立即送出，等畫面和交易都完成。
   const suggestChip = page.getByTestId('mode-apply-suggestion')  // C 包：建議桌只放「用建議桌 1F・N」鈕（不再另寫一行「建議 …（自行選桌）」）
   await expect(suggestChip).toBeVisible()
   const tableNo = ((await suggestChip.textContent()).match(/用建議桌\s*(?:\d+F・)?(\d+)/) || [])[1]
   expect(tableNo).toBeTruthy()
 
   await page.locator(`[data-table-number="${tableNo}"]`).first().click()
-  await expect(page.getByText(`已選：${tableNo}`)).toBeVisible()
-  await page.getByRole('button', { name: /確認入座/ }).click()
-  await expect(page.getByText(/入座.*可指派下一組/)).toBeVisible()
+  await expect(page.getByTestId('walkin-seat')).toBeVisible()
+  await expect.poll(async () => (await backend.read()).waitlist[0]?.status).toBe('seated')
   const stored = await backend.read()
   expect(stored.waitlist).toHaveLength(1)
   expect(stored.waitlist[0].status).toBe('seated')
   expect(stored.bookings).toHaveLength(1)
-  expect(stored.tables.find(t=>t.number===tableNo).currentBookingId).toBe(stored.bookings[0].id)
+  expect(stored.bookings[0]).toMatchObject({ status: 'arrived', assignedTableId: tableNo })
+  expect(stored.waitlist[0].bookingId).toBe(stored.bookings[0].id)
+  expect(stored.tables.find(t => t.number === tableNo)).toMatchObject({ status: 'dining', currentBookingId: stored.bookings[0].id })
 
   // 入座後不開桌況抽屜、直接切回「帶位」籤讓店員接著帶下一組（店主指定 UX：
   // 「候位的客人選定位子後，會直接回到帶位頁面，這樣 UX 比較順」）。

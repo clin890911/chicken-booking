@@ -197,15 +197,15 @@ function BookingCard({ booking, onAssign, onMove }) {
       {/* 動作列（2026-12-26 Barry：不要藏在「更多」裡、「聯絡」拿掉）：全部攤開，一眼看到、一下按到。
           左＝主要動作（實色）與一般動作（白底）；右＝標 No-show／取消訂位（紅字、靠右隔開，兩顆都還有確認框）。
           放在卡片全寬，不跟右側編號搶位置；窄螢幕自動換行。電話號碼仍完整寫在卡上。 */}
-      <div data-testid="booking-actions" className="mt-2 flex gap-2 flex-wrap items-center">
+      <div data-testid="booking-actions" className={`mt-2 flex gap-2 flex-wrap items-center ${show.checkout ? 'md:flex-nowrap md:[&>button]:flex-auto md:[&>button]:px-1' : ''}`}>
         {show.assign && <button type="button" onClick={act.assign} className={`${ACT} bg-chicken-red text-white`}>{dayKind === 'future' ? '指派桌位（預配）' : '指派桌位'}</button>}
         {show.seat && <button type="button" onClick={act.seat} className={`${ACT} bg-chicken-green text-white`}>客人到了</button>}
-        {show.checkout && <button type="button" onClick={act.checkout} className={`${ACT} bg-orange-500 text-white`}>客人已離席</button>}
+        {show.checkout && <button type="button" onClick={act.checkout} className={`${ACT} bg-orange-500 text-white`}>已離席</button>}
         {show.restore && <button type="button" onClick={act.restore} className={`${ACT} ${ACT_PLAIN}`}><GlyphText size={16}>↩ 恢復為待到</GlyphText></button>}
         {show.uncancel && <button type="button" onClick={act.uncancel} className={`${ACT} ${ACT_PLAIN}`}><GlyphText size={16}>↩ 恢復訂位</GlyphText></button>}
         {show.move && <button type="button" onClick={act.move} aria-disabled={act.moveDisabledReason ? 'true' : undefined} title={act.moveDisabledReason || '重新選擇整組桌位'} className={`${ACT} ${ACT_PLAIN}`}>改桌</button>}
-        {show.edit && <button type="button" onClick={() => setEditing(true)} className={`${ACT} ${ACT_PLAIN}`}>{booking.status === 'arrived' ? '改人數／備註' : '編輯'}</button>}
-        {show.unarrive && <button type="button" onClick={act.unarrive} title="按錯「到了」：改回待到，桌位保留給這組" className={`${ACT} ${ACT_PLAIN}`}>其實還沒到</button>}
+        {show.edit && <button type="button" onClick={() => setEditing(true)} className={`${ACT} ${ACT_PLAIN}`}>{booking.status === 'arrived' ? '人數／備註' : '編輯'}</button>}
+        {show.unarrive && <button type="button" onClick={act.unarrive} title="按錯「到了」：改回待到，桌位保留給這組" className={`${ACT} ${ACT_PLAIN}`}>改回待到</button>}
         {show.checkout && <button type="button" onClick={act.finalize} title="客人已離席、桌也清好了" className={`${ACT} ${ACT_PLAIN}`}>直接釋出</button>}
         {(show.noshow || show.cancel) && (
           <span className="ml-auto flex gap-2">

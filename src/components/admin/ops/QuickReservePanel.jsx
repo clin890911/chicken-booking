@@ -1,3 +1,5 @@
+import { useKeyboardInset } from '../../../hooks/useKeyboardInset'
+import { isPhoneLayout } from '../../../utils/phoneLayout'
 import { useState, useEffect, useLayoutEffect, useRef } from 'react'
 import { createPortal } from 'react-dom'
 import { useBooking } from '../../../contexts/BookingContext'
@@ -98,6 +100,7 @@ export default function QuickReservePanel({
   const [busy, setBusy] = useState(false)
   const matched = useMatchedCustomer(phone)
   const rootRef = useRef(null)
+  const inset = useKeyboardInset(rootRef, { active: !isPhoneLayout() })
   const phoneRef = useRef(null)
   const keypadRef = useRef(null)
   const confirmingRef = useRef(false)
@@ -245,7 +248,7 @@ export default function QuickReservePanel({
   })()
 
   return (
-    <div ref={rootRef} className="flex-1 min-h-0 phone:flex-none flex flex-col" data-testid="quick-reserve-panel">
+    <div ref={rootRef} style={inset ? { paddingBottom: inset + 8 } : undefined} className="flex-1 min-h-0 phone:flex-none flex flex-col" data-testid="quick-reserve-panel">
       {/* 頂端：返回＋標題（取代分頁籤列，避免填到一半誤切籤丟資料） */}
       <div className="flex-none flex items-center gap-2 border-b border-chicken-brown/10 px-2 py-1">
         <button type="button" onClick={back}
@@ -361,8 +364,8 @@ export default function QuickReservePanel({
       </div>
 
       {/* 釘底：桌位列＋主按鈕。欄位不齊時按鈕停用並直接寫「還差：…」 */}
-      <div data-rail-footer className="flex-none border-t border-chicken-brown/10 bg-white p-3 space-y-2">
-        {tableRow}
+      <div data-rail-footer className={`flex-none border-t border-chicken-brown/10 bg-white ${inset ? "px-2 py-1" : "p-3 space-y-2"}`}>
+        {!inset && tableRow}
         <button
           type="button"
           onClick={save}
