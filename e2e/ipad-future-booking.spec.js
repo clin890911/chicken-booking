@@ -87,6 +87,32 @@ for (const { name, width, height } of IPADS) {
   })
 }
 
+// 鍵盤開著時直放轉橫放（數值取自 iPad 模擬器實測）：版面先換向、鍵盤高度晚一點才更新
+test.describe('iPad 鍵盤開著時轉向', () => {
+  test.use({ viewport: { width: 820, height: 1048 }, hasTouch: true })
+
+  test('直放轉橫放：輸入中的姓名欄與確認鈕都看得到', async ({ page }) => {
+    await login(page)
+    await page.goto('/admin?tab=bookings')
+    await page.getByRole('button', { name: '新增', exact: true }).click()
+    const confirm = page.getByRole('button', { name: /確認新增/ })
+    const name = page.getByPlaceholder('王小姐')
+    // 「雲端同步未啟用」橫幅只有本機測試環境才有，橫放時會吃掉表單僅剩的高度 → 收掉才等於店裡的畫面
+    await page.getByText('雲端同步未啟用', { exact: true }).locator('..').evaluate(el => { el.style.display = 'none' })
+    await name.focus()
+    await page.evaluate(() => window.__keyboard(337))
+    await expect.poll(() => bottomOf(confirm)).toBeLessThanOrEqual(711)
+
+    await page.setViewportSize({ width: 1180, height: 688 })
+    await page.waitForTimeout(600)
+    await page.evaluate(() => window.__keyboard(422))
+    const barTop = async () => (await page.locator('[data-add-confirm-bar]').boundingBox()).y
+    await expect.poll(() => bottomOf(confirm)).toBeLessThanOrEqual(266)
+    await expect.poll(async () => (await bottomOf(name)) - (await barTop())).toBeLessThanOrEqual(0)
+    await expect(name).toBeInViewport({ ratio: 1 })
+  })
+})
+
 // 手機的確認列疊在捲動區上面（sticky）：選完日期，時段最後一排不可被它蓋住
 test.describe('手機直向', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true })
