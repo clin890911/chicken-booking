@@ -3,7 +3,8 @@ import { useAuth } from '../../../contexts/AuthContext'
 import { seatingPerms } from '../../../utils/seatingPerms'
 import { waitlistDay, formatEstWait } from '../../../services/waitlistService'
 import { todayStr } from '../../../utils/timeSlots'
-import { commandId } from '../../../services/handoffService'
+
+const commandId = () => crypto.randomUUID()
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { Modal, Input } from '../../ui'
 import { useToast, useConfirm } from '../../ui/Toast'

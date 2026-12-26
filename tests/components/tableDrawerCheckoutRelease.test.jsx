@@ -19,7 +19,6 @@ vi.mock('../../src/contexts/AuthContext', async (importOriginal) => {
 // confirm 一律回 false：離席／一鍵釋出已不問確認（尖峰精簡 2026-11）——若還有人去問，動作不會執行、測試就紅
 const confirmFn = vi.fn(async () => false)
 vi.mock('../../src/components/ui/Toast', () => ({ useToast: () => toast, useConfirm: () => confirmFn }))
-vi.mock('../../src/contexts/HandoffContext', () => ({ useHandoff: () => ({ canWrite: false }) }))
 
 const TableDrawer = (await import('../../src/components/admin/floormap/TableDrawer')).default
 

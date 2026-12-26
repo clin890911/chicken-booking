@@ -16,7 +16,6 @@ vi.mock('../../src/contexts/AuthContext', async (importOriginal) => {
   return { ...actual, useAuth: () => ({ can: () => true }) }
 })
 vi.mock('../../src/components/ui/Toast', () => ({ useToast: () => ({ success: vi.fn(), error: vi.fn(), info: vi.fn(), warning: vi.fn(), action: vi.fn() }), useConfirm: () => vi.fn(async () => true) }))
-vi.mock('../../src/contexts/HandoffContext', () => ({ useHandoff: () => ({ canWrite: false }) }))
 
 const { default: TableDrawer, diningPrimaryAction } = await import('../../src/components/admin/floormap/TableDrawer')
 const { QUICK_FIX_MOVE_MS } = await import('../../src/services/seatingService')

@@ -1,5 +1,5 @@
+import BookingNote from '../booking/BookingNote'
 import { toastWaitlistSeat } from '../../utils/waitlistSeatToast'
-import HandoffPanel from './ops/HandoffPanel'
 import SyncStatusPill from '../layout/SyncStatusPill'
 import SeatUndoBar from './ops/SeatUndoBar'
 import { useState, useMemo, useEffect, useLayoutEffect, useRef } from 'react'
@@ -1600,6 +1600,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
             <div role="region" aria-label="目前選桌任務" className="bg-white rounded-xl border border-chicken-brown/15 p-4 space-y-3">
               <h2 className="font-bold text-lg">{mode.replacing || mode.type === 'move' ? '換桌' : mode.kind === 'waitlist' || mode.type === 'seat-waitlist' ? '候位入座' : mode.kind === 'arrive' ? '選桌入座' : mode.type === 'group-reseat' ? '團體改派' : mode.type === 'group-move' ? '團體換桌' : mode.type === 'group-add' ? '團體加桌' : '指派桌位'}</h2>
               <p className="font-bold">{mode.booking?.name || mode.wait?.name || mode.group?.agencyName} · {mode.need || mode.booking?.guests || mode.wait?.partySize || mode.batch?.guests} 位</p>
+              <BookingNote booking={mode.booking || mode.wait} full />
               {mode.booking?.assignedTableId && <p>原桌：{[mode.booking.assignedTableId, ...(mode.booking.extraTableIds || [])].join(' + ')}（確認成功前保留）</p>}
               <p>目標桌：{(mode.selected?.length ? mode.selected.join(' + ') : pendingConfirm) || '尚未選桌'}</p>
               {mode.booking?.status === 'arrived' && <p className="text-sm text-chicken-brown/60">{moveSourceNote(mode.booking, tables)}</p>}
@@ -1622,7 +1623,6 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
             />
           ) : null}
           <div hidden={!!mode || !!selectedTableObj} aria-hidden={!!mode || !!selectedTableObj} inert={mode || selectedTableObj ? '' : undefined} style={mode || selectedTableObj ? { display: 'none' } : undefined} className="flex-1 min-h-0 phone:flex-none flex flex-col">
-            <HandoffPanel onLocate={n=>{const t=tables.find(t=>String(t.number)===String(n));if(t)setFloor(t.floor);setSelectedTable(n)}}/>
             {/* 帶位表單的建議桌以目前樓層優先（PreferFloorContext → useBooking().suggestTable 帶 preferFloor；C 包 #18） */}
             <PreferFloorContext.Provider value={floor}>
             <OpsRail

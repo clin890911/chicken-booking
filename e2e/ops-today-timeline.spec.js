@@ -103,3 +103,39 @@ test('整團完成後移到「已完成」區，展開仍可開回傳單', async
   await print.click()
   await expect(page.getByRole('button', { name: '存成圖片（傳 LINE）' })).toBeVisible()
 })
+
+test('備註不必點進詳情就看得到；交班待辦已移除', async ({ page }) => {
+  await page.goto('/login?demo=ops')
+  await page.evaluate(() => {
+    const k = 'chicken_bookings_v1'
+    const note = { '吳小姐': '長輩坐輪椅，請排靠走道', '張先生': '靠窗', '林先生': '對花生過敏' }
+    localStorage.setItem(k, JSON.stringify(JSON.parse(localStorage.getItem(k)).map(b => note[b.name] ? { ...b, notes: { text: note[b.name] } } : b)))
+  })
+  await page.goto('/login')
+  await page.getByPlaceholder('your@email.com').fill('berrylin0911@gmail.com')
+  await page.getByRole('button', { name: /模擬登入/ }).click()
+  await expect(page).toHaveURL(/\/admin/)
+  await page.locator('aside').getByRole('button', { name: '現場' }).click()
+
+  await expect(page.getByText(/交班/)).toHaveCount(0)
+  // 報到列：小卡標「備註」
+  const strip = page.getByTestId('arrival-strip')
+  await expect(strip.getByRole('listitem').filter({ hasText: '吳小姐' }).getByTestId('note-mark')).toBeVisible()
+  // 今日清單：卡片上直接看到備註文字；沒備註的不多一塊
+  await todayTab(page).click()
+  const card = name => page.locator('[data-section="soon"] [data-booking-id]').filter({ hasText: name })
+  await expect(card('吳小姐').getByTestId('booking-note')).toContainText('長輩坐輪椅，請排靠走道')
+  await expect(card('李家').getByTestId('booking-note')).toHaveCount(0)
+  // 選桌時任務卡上也看得到
+  await card('張先生').getByRole('button', { name: /到了/ }).first().click()
+  await expect(page.getByRole('region', { name: '目前選桌任務' }).getByTestId('booking-note')).toContainText('靠窗')
+  await page.getByRole('button', { name: /取消/ }).first().click()
+  // 用餐中：已入座清單
+  const seated = page.locator('[data-section="seated"]')
+  await seated.getByRole('button', { name: /已入座/ }).click()
+  await expect(seated.getByText('對花生過敏')).toBeVisible()
+  // 訂位頁的卡片
+  await page.locator('aside').getByRole('button', { name: '訂位' }).click()
+  await expect(page.getByTestId('booking-note').filter({ hasText: '長輩坐輪椅，請排靠走道' }).filter({ visible: true })).toBeVisible()
+  await expect(page.getByText(/交班/)).toHaveCount(0)
+})

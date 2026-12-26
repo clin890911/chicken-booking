@@ -21,7 +21,6 @@ vi.mock('../../src/components/admin/ops/OpsHintBar', () => ({ default: ({ onOpen
   <button onClick={() => onOpenUpcoming()}>將到 3 組</button>
 </> }))
 vi.mock('../../src/components/admin/ops/OpsLogModal', () => ({ default: () => null }))
-vi.mock('../../src/components/admin/ops/HandoffPanel', () => ({ default: () => null }))
 vi.mock('../../src/components/admin/LayoutEditor', () => ({ default: () => null }))
 vi.mock('../../src/components/booking/BookingDetailSheet', () => ({ default: () => null }))
 const OperationsView = (await import('../../src/components/admin/OperationsView')).default

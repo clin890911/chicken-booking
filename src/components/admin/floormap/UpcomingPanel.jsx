@@ -21,6 +21,7 @@ import { formatPhone } from '../../../utils/phoneFormat'
 import { splitSuffix } from '../../../utils/partySplit'
 import { cancelWithUndo } from '../../../utils/bookingActions'
 import EditBookingModal from '../../booking/EditBookingModal'
+import BookingNote from '../../booking/BookingNote'
 import GroupBatchRow from '../ops/GroupBatchRow'
 import GroupTodayCard from '../ops/GroupTodayCard'
 import GroupSheet from '../group/GroupSheet'
@@ -131,6 +132,16 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
         </div>
       </div>
 
+      {/* 需求標籤＋備註放在按鈕上面：客人到之前就看得到，不必點進詳情 */}
+      {(b.notes?.pet || b.notes?.child || b.notes?.mobility) && (
+        <div className="flex gap-1 mt-1.5 flex-wrap">
+          {b.notes.pet && <span className="inline-flex items-center gap-0.5 text-xs bg-chicken-yellow/15 text-chicken-yellow px-1.5 py-0.5 rounded-full"><Icon name="paw" size={11} />寵物</span>}
+          {b.notes.child && <span className="inline-flex items-center gap-0.5 text-xs bg-chicken-green/15 text-chicken-green px-1.5 py-0.5 rounded-full"><Icon name="child" size={11} />兒童</span>}
+          {b.notes.mobility && <span className="inline-flex items-center gap-0.5 text-xs bg-chicken-brown/15 text-chicken-brown px-1.5 py-0.5 rounded-full"><Icon name="wheelchair" size={11} />行動</span>}
+        </div>
+      )}
+      <BookingNote booking={b} className="mt-1.5" />
+
       <div className="mt-2 flex items-center gap-2 flex-wrap" onClick={e => e.stopPropagation()}>
         {showReseat ? <button onClick={() => onArriveSeat(b)} aria-label={`${b.name} 到了，換桌入座`} title={`預配 ${tableLabel} 此刻有別組：選一張空桌，確認即入座`} className={`${SEAT_PRIMARY} !px-3 text-xs`}>到了 · 換桌入座</button>
           : showSeat ? <button onClick={() => onSeat?.(b)} className={`${SEAT_PRIMARY} !px-3 text-xs`}>客人到了</button>
@@ -167,13 +178,6 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
           : <button type="button" onClick={() => (onOpenDetail || onClickBooking)?.(b)} className="min-h-[44px] px-2 text-xs text-chicken-brown/60">詳情 ›</button>}
       </div>
 
-      {(b.notes?.pet || b.notes?.child || b.notes?.mobility) && (
-        <div className="flex gap-1 mt-1.5">
-          {b.notes.pet && <span className="inline-flex items-center gap-0.5 text-[10px] bg-chicken-yellow/15 text-chicken-yellow px-1.5 py-0.5 rounded-full"><Icon name="paw" size={11} />寵物</span>}
-          {b.notes.child && <span className="inline-flex items-center gap-0.5 text-[10px] bg-chicken-green/15 text-chicken-green px-1.5 py-0.5 rounded-full"><Icon name="child" size={11} />兒童</span>}
-          {b.notes.mobility && <span className="inline-flex items-center gap-0.5 text-[10px] bg-chicken-brown/15 text-chicken-brown px-1.5 py-0.5 rounded-full"><Icon name="wheelchair" size={11} />行動</span>}
-        </div>
-      )}
     </div>
   )
 }
@@ -196,6 +200,7 @@ function SeatedRow({ b, now, onOpenTable, onMoveTable, onEdit, perms }) {
         <span className="text-xs text-chicken-brown/60 truncate">{b.guests} 位{SOURCE_ZH[b.source] ? ` · ${SOURCE_ZH[b.source]}` : ''}</span>
         {since != null && <span className="ml-auto shrink-0 text-[11px] font-bold text-chicken-brown/60">用餐 {since} 分</span>}
       </div>
+      <BookingNote booking={b} className="mt-1.5" />
       <div className="mt-1.5 flex items-center gap-2 flex-wrap">
         {canMove && <button type="button" onClick={() => onMoveTable(b)} title="換到別桌"
           className={`${SEAT_SECONDARY} !px-3 text-xs`}><ArrowLeftRight size={14} strokeWidth={2.4} aria-hidden="true" />改桌</button>}

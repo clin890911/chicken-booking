@@ -1,4 +1,3 @@
-import { HandoffProvider } from './HandoffContext'
 import { createContext, useContext, useEffect, useState, useCallback, useRef, useMemo } from 'react'
 import { PreferFloorContext } from './preferFloorContext'
 import * as bookingService from '../services/bookingService'
@@ -1054,7 +1053,7 @@ export function BookingProvider({ children }) {
     refresh, pullCloud, syncCloudSoon, flushCloudNow, discardRejectedChanges,
   ])
 
-  return <BookingContext.Provider value={value}><HandoffProvider>{children}</HandoffProvider></BookingContext.Provider>
+  return <BookingContext.Provider value={value}>{children}</BookingContext.Provider>
 }
 
 // 子樹有 PreferFloorContext（現場頁）→ 建議桌帶上目前樓層（preferFloor）；其他動作與資料原樣透傳。
