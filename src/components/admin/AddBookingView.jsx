@@ -76,7 +76,19 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   const [attempted, setAttempted] = useState(false) // 按過提交才顯示欄位級紅框
 
   const rootRef = useRef(null)
-  const keyboardInset = useKeyboardInset(rootRef) // iPad 鍵盤蓋住多少 → 確認列往上讓
+  // 手機的確認列與子分頁列是 sticky、疊在捲動區上：把欄位捲進畫面時要扣掉它們的高度（iPad 兩者都在捲動區外，不扣）
+  const revealField = (el, smooth = false) => {
+    const bar = confirmBarRef.current
+    const css = bar && window.getComputedStyle(bar)
+    const overlay = css?.position === 'sticky'
+    revealInScroller(el, {
+      clear: overlay ? bar.offsetHeight + (parseFloat(css.bottom) || 0) : 0,
+      clearTop: overlay ? bar.closest('[data-fill-page]')?.querySelector('[data-sticky-bar]')?.offsetHeight || 0 : 0,
+      smooth,
+    })
+  }
+  // 螢幕鍵盤蓋住內容區多少 → 確認列往上讓（iPad 靠根元素 padding；手機另外把 sticky 的 bottom 墊高）
+  const keyboardInset = useKeyboardInset(rootRef, { within: '[data-testid="admin-content"]', reveal: revealField })
   const phoneRef = useRef(null)
   const nameRef = useRef(null)
   const guestsRef = useRef(null)
@@ -209,7 +221,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   // 點「還差」pill 或缺欄時按確認鈕：亮出欄位級紅框並捲到該欄
   const scrollToField = (m) => {
     setAttempted(true)
-    m.ref.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
+    if (m.ref.current) revealField(m.ref.current, true)
   }
 
   // 日期快選 chips：今天 / 明天 / 後天 / 其他日期（展開緊湊月曆）
@@ -234,12 +246,9 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   useEffect(() => {
     if (!datePickSeq) return undefined
     // 等一格：同一次點擊還會清空時段、讓確認列多出「時段」標籤，要用變動後的版面量
-    const id = requestAnimationFrame(() => {
-      const bar = confirmBarRef.current
-      const overlay = bar && window.getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0
-      revealInScroller(slotRef.current, { clear: overlay, smooth: true })
-    })
+    const id = requestAnimationFrame(() => { if (slotRef.current) revealField(slotRef.current, true) })
     return () => cancelAnimationFrame(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [datePickSeq])
   const isQuickDate = quickDates.some(q => q.date === date)
   // 「選月曆」格的小字：選了快選以外的日期 → 已選 M/D；否則提示可展開／收合
@@ -322,7 +331,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
 
   return (
     <div ref={rootRef} style={{ '--kb': `${keyboardInset}px` }}
-      className="w-full max-w-3xl lg:max-w-6xl mx-auto fillpage:flex fillpage:flex-col fillpage:flex-1 fillpage:min-h-0 fillpage:pb-[var(--kb,0px)]">
+      className="w-full max-w-3xl lg:max-w-6xl mx-auto fillpage:flex fillpage:flex-col fillpage:flex-1 fillpage:min-h-0 pb-[var(--kb,0px)]">
       {/* 版面：手機／直向單欄（客人 → 人數 → 日期時段 → 備註，與過去同順序）；
           lg 以上兩欄——左＝客人＋人數＋備註、右＝日期＋時段＋桌位，
           讓整天的時段在 iPad 橫向 1180×820 一進來就看得到、不必往下捲（接電話時最常改的就是日期時段）。
@@ -545,7 +554,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
           手機：BottomNav 是 in-flow、在捲動區外，貼捲動區底 bottom-0 就好（舊的 bottom-20 會懸空 80px 蓋到備註框）。
           不支援 :has() 的瀏覽器（高度鏈接不起來、退回整頁捲）→ index.css 以 @supports not selector(:has(*))
           把 [data-add-confirm-bar] 改回 sticky，確認列仍黏在底部（#196 收尾）。 */}
-      <div ref={confirmBarRef} data-add-confirm-bar className="sticky bottom-0 z-20 pt-2 fillpage:static fillpage:flex-shrink-0">
+      <div ref={confirmBarRef} data-add-confirm-bar className="sticky bottom-[var(--kb,0px)] z-20 pt-2 fillpage:static fillpage:flex-shrink-0">
         <div className="rounded-xl border border-chicken-brown/10 bg-white/95 p-2.5 shadow-lg backdrop-blur">
           <div className="flex flex-wrap items-center gap-2">
             {!valid && (

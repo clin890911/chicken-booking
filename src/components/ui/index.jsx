@@ -85,7 +85,7 @@ const MODAL_WIDTH = {
 export function Modal({ open, onClose, title, children, footer, size = 'md', pinFooter = false }) {
   const width = MODAL_WIDTH[size] || MODAL_WIDTH.md
   const overlayRef = useRef(null)
-  const keyboardInset = useKeyboardInset(overlayRef, open && pinFooter)
+  const keyboardInset = useKeyboardInset(overlayRef, { active: open && pinFooter })
   return (
     <AnimatePresence>
       {open && (
