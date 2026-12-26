@@ -209,7 +209,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   // 點「還差」pill 或缺欄時按確認鈕：亮出欄位級紅框並捲到該欄
   const scrollToField = (m) => {
     setAttempted(true)
-    m.ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    m.ref.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
   }
 
   // 日期快選 chips：今天 / 明天 / 後天 / 其他日期（展開緊湊月曆）

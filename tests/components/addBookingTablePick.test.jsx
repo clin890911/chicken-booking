@@ -293,5 +293,6 @@ describe('AddBookingView：今日訂位選桌', () => {
     click(confirmBtn())
     expect(ctx.addBooking).not.toHaveBeenCalled()
     expect(btn(b => b.textContent.trim() === '電話')).toBeTruthy()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('電話'))
   })
 })
