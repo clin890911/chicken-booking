@@ -1,7 +1,7 @@
 import { useState } from 'react'
 import { Modal, Input, Button, Textarea } from '../ui'
 import PartySizeField from '../admin/PartySizeField'
-import { guestSplit, normalizeSplit, splitFields } from '../../utils/partySplit'
+import { guestSplit, normalizeSplit, splitFields, isGuestsUnknown } from '../../utils/partySplit'
 import { useToast } from '../ui/Toast'
 import { useBooking } from '../../contexts/BookingContext'
 import TimeSlotPicker from './TimeSlotPicker'
@@ -32,9 +32,11 @@ export default function EditBookingModal({ booking, onClose }) {
   const toast = useToast()
   const seated = booking.status === 'arrived'
 
+  // 帶位時沒選人數：人數鍵一顆都不亮（不把暫記的席數當成已選）；只改備註也能存，仍維持「未填」
+  const unknown = isGuestsUnknown(booking)
   const [name, setName] = useState(booking.name || '')
   const [phone, setPhone] = useState(booking.phone || '')
-  const [guests, setGuests] = useState(Number(booking.guests) || 1)
+  const [guests, setGuests] = useState(unknown ? 0 : (Number(booking.guests) || 1))
   // 舊單沒有拆分 → 預填 大人＝guests、小孩＝0（guestSplit）
   const [kids, setKids] = useState(() => guestSplit(booking).children)
   // 有小孩 →「兒童」自動勾且鎖住；notes.child 只記店員自己點的
@@ -70,14 +72,11 @@ export default function EditBookingModal({ booking, onClose }) {
   })
   const isQuickDate = quickDates.some(q => q.date === date)
 
-  // 與新增表單同口徑：來源＝現場時電話選填（現場客常不留電話；空電話不建/不併顧客檔）。
-  // 否則在新增時沒留電話的現場訂位，一打開編輯就被「還差：電話」卡住存不了。
-  const phoneOptional = source === 'walkin'
+  // 與新增表單同口徑：電話不分來源一律選填（空電話不建/不併顧客檔），沒留電話的訂位打開編輯才存得了。
   // 已入座只送人數＋備註：其他欄位不在表單上，也不該卡住儲存（現場客常沒電話）
-  const missing = (seated ? [!(guests > 0) && '人數'] : [
-    !phoneOptional && !phone.trim() && '電話',
+  const missing = (seated ? [!(guests > 0) && !unknown && '人數'] : [
     !name.trim() && '姓名',
-    !(guests > 0) && '人數',
+    !(guests > 0) && !unknown && '人數',
     !timeSlot && '時段',
   ]).filter(Boolean)
   const valid = missing.length === 0
@@ -87,7 +86,7 @@ export default function EditBookingModal({ booking, onClose }) {
   const heldTables = heldNums.map(n => (tables || []).find(t => String(t.number) === String(n))).filter(Boolean)
   const maxSeats = heldTables.length === heldNums.length ? squeezeSeats(heldTables) : 0
   const slotChanged = date !== booking.date || timeSlot !== booking.timeSlot
-  const guestsChanged = Number(guests) !== Number(booking.guests)
+  const guestsChanged = guests > 0 && Number(guests) !== Number(booking.guests)
   const overCapacity = heldNums.length > 0 && Number(guests) > maxSeats
   const tableNote = !heldNums.length ? null
     : seated ? (overCapacity && guestsChanged ? { tone: 'warn', text: `${heldNums.join(' + ')} 擠一擠最多 ${maxSeats} 位，桌位不變，請留意是否要加桌` } : null)
@@ -102,9 +101,13 @@ export default function EditBookingModal({ booking, onClose }) {
     setBusy(true)
     try {
       const common = {
-        guests, notes: { ...notes, child: notes.child || hasKids },
+        notes: { ...notes, child: notes.child || hasKids },
         // 有小孩、或原單本來就有拆分（要能改回 0）才寫 adults/children；舊單只有大人時形狀不變
-        ...splitFields(guests, kids, { force: booking.children != null || booking.adults != null }),
+        // 人數沒補（仍未填）就完全不送人數欄位
+        ...(guests > 0 ? {
+          guests, ...(unknown ? { guestsUnknown: false } : {}),
+          ...splitFields(guests, kids, { force: booking.children != null || booking.adults != null }),
+        } : {}),
       }
       const patch = seated ? common : { ...common, name: name.trim(), phone: phone.trim(), date, timeSlot, source }
       const updated = updateBooking(booking.id, patch)
@@ -124,12 +127,15 @@ export default function EditBookingModal({ booking, onClose }) {
 
   // ── 欄位 ──
   const nameField = !seated && <Input label="姓名" value={name} onChange={e => setName(e.target.value)} placeholder="王小姐" />
-  const phoneField = !seated && <Input label={phoneOptional ? '電話（選填 · 現場客可不填）' : '電話'} type="tel" inputMode="numeric" value={phone} onChange={e => setPhone(e.target.value)} placeholder={phoneOptional ? '現場客可不填' : '0912345678'} />
+  const phoneField = !seated && <Input label="電話（選填）" type="tel" inputMode="numeric" value={phone} onChange={e => setPhone(e.target.value)} placeholder="0912345678" />
 
   // 人數：大人 1–8 快選 + 9+ 自由輸入＋小孩步進器（總數上限 200）；桌位預告緊接在下面
   const guestsField = (
     <div className="space-y-2">
       <PartySizeField total={guests} kids={kids} onChange={(t, c) => { setKids(c); setGuests(t) }} />
+      {unknown && !(guests > 0) && (
+        <p data-testid="edit-guests-unknown" className="text-xs font-bold text-amber-700">帶位時未填人數，目前先以 {booking.guests} 位計</p>
+      )}
       {tableNote && (
         <p data-testid="edit-table-note" role="status"
           className={`text-xs font-bold ${tableNote.tone === 'ok' ? 'text-chicken-green' : 'text-amber-700'}`}>

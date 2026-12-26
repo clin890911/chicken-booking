@@ -1,5 +1,5 @@
 // 選客入座 C 包（2026-11-27，docs/ux-review-seating-20261127）——左欄表單與按鈕：
-//   #14 散客入座後人數回到「未選」：確認鈕寫「先選人數」且停用；「沿用上一組 N 位」一鍵帶回（只沿用 staffNotes）
+//   #14 散客入座後人數回到「未選」：確認鈕停用（還沒選桌）；「沿用上一組 N 位」一鍵帶回（只沿用 staffNotes）
 //   #10 「我知道，仍要用這桌」收斂成同一個 RiskAck：帶位面板／選桌面板同一句、≥44px、勾了才解鎖（綁已選的桌）
 //   #8  已選桌卡、「沿用上一組」都在釘底動作列，不插在姓氏／人數鍵上方
 import { describe, it, expect, vi, afterEach } from 'vitest'
@@ -39,7 +39,7 @@ function Harness({ onSeat, warning = null, initialGuests = 3, initialTables = [T
 }
 
 describe('#14 散客入座後人數回到「未選」', () => {
-  it('入座後：沒有任何人數鍵被選中、確認鈕停用並寫「先選人數」；按「沿用上一組」才帶回 3 位', () => {
+  it('入座後：沒有任何人數鍵被選中、確認鈕停用並寫「請先選桌」；按「沿用上一組」才帶回 3 位', () => {
     const onSeat = vi.fn()
     mount(<Harness onSeat={onSeat} />)
     expect(seatBtn().disabled).toBe(false)
@@ -50,7 +50,7 @@ describe('#14 散客入座後人數回到「未選」', () => {
     const pressed = [...node.querySelectorAll('button[aria-label$=" 位"]')].filter(b => b.getAttribute('aria-pressed') === 'true')
     expect(pressed.map(b => b.getAttribute("aria-label"))).toEqual([])
     expect(seatBtn().disabled).toBe(true)
-    expect(seatBtn().textContent).toBe('先選人數')
+    expect(seatBtn().textContent).toBe('請先選桌')
     // 沿用上一組：在釘底動作列，按了人數回 3 位
     const reuse = btnByText('沿用上一組')
     expect(reuse.textContent).toContain('3 位')
@@ -68,11 +68,37 @@ describe('#14 散客入座後人數回到「未選」', () => {
     expect(node.querySelector('input[placeholder^="例：靠窗"]').value).toBe('靠窗')
   })
 
-  it('有人數沒選桌 →「請先選桌」；都沒選 →「先選人數」（人數優先講）', () => {
+  it('沒選桌 → 不論有沒有人數都寫「請先選桌」（人數可不選）', () => {
     mount(<Harness initialGuests={2} initialTables={[]} />)
     expect(seatBtn().textContent).toBe('請先選桌')
     act(() => root.render(<Harness initialGuests={0} initialTables={[]} key="b" />))
-    expect(seatBtn().textContent).toBe('先選人數')
+    expect(seatBtn().textContent).toBe('請先選桌')
+  })
+})
+
+describe('不選人數直接入座（店主 2026-12-26）', () => {
+  it('只選桌：確認鈕可按、寫明人數未填；送出 guests 0＋guestsUnknown，不拿席數冒充人數', () => {
+    const onSeat = vi.fn()
+    mount(<Harness onSeat={onSeat} initialGuests={0} />)
+    expect(seatBtn().disabled).toBe(false)
+    expect(seatBtn().textContent).toBe('確認入座 · 現場客 · 103（人數未填）')
+    click(seatBtn())
+    expect(onSeat.mock.calls[0][0]).toMatchObject({ guests: 0, guestsUnknown: true, children: 0, tableNumbers: ['103'] })
+  })
+
+  it('有選人數：guestsUnknown 為 false；坐不下仍擋', () => {
+    const onSeat = vi.fn()
+    mount(<Harness onSeat={onSeat} initialGuests={3} />)
+    click(seatBtn())
+    expect(onSeat.mock.calls[0][0]).toMatchObject({ guests: 3, guestsUnknown: false })
+    act(() => root.render(<Harness initialGuests={8} key="b" />))
+    expect(seatBtn().disabled).toBe(true)
+    expect(seatBtn().textContent).toBe('席數不足 · 再加一桌')
+  })
+
+  it('有預配警示時，沒選人數也一樣要先勾選', () => {
+    mount(<Harness initialGuests={0} warning={{ text: 'x', lines: ['x'] }} />)
+    expect(seatBtn().disabled).toBe(true)
   })
 })
 

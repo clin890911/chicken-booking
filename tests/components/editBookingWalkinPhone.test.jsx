@@ -38,9 +38,9 @@ describe('EditBookingModal：現場訂位電話選填', () => {
     expect(ctx.updateBooking).toHaveBeenCalledWith('B1', expect.objectContaining({ phone: '', source: 'walkin' }))
   })
 
-  it('來源＝電話、電話空白 → 仍要求電話', () => {
+  it('來源＝電話、電話空白 → 也可直接儲存', () => {
     render({ ...base, source: 'phone' })
-    expect(saveBtn().textContent).toContain('還差：電話')
+    expect(saveBtn().textContent).toBe('儲存變更')
   })
 })
 

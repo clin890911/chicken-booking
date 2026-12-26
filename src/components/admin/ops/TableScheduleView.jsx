@@ -1,3 +1,4 @@
+import { guestsLabel } from '../../../utils/partySplit'
 import { useState, useMemo } from 'react'
 import { buildOpsTablePresentation } from '../../../utils/opsTablePresentation'
 import { turnInPeriod } from '../../../utils/tableTurns'
@@ -37,7 +38,7 @@ function TurnRow({ turn }) {
         {isGroup ? `團·${turn.label}` : turn.label}
       </span>
       <span className={`ml-auto shrink-0 text-[11px] font-bold ${s.text}`}>
-        {isGroup ? (turn.batchLabel || `${turn.guests} 位`) : `${turn.guests} 位`}
+        {isGroup ? (turn.batchLabel || `${turn.guests} 位`) : guestsLabel(turn)}
       </span>
     </div>
   )

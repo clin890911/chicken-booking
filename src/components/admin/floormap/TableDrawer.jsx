@@ -18,7 +18,7 @@ import { releaseOverlappingPreassigns, conflictLine, restoreReleasedPreassigns, 
 import { seatingPerms } from '../../../utils/seatingPerms'
 import { toastSeatedWithUndo, seatAfterArriveConfirm, arriveActionFor } from '../../../utils/arriveSeat'
 import { isPreassignArriveEligible } from './FloorMap'
-import { splitSuffix } from '../../../utils/partySplit'
+import { splitSuffix, guestsLabel, isGuestsUnknown } from '../../../utils/partySplit'
 import { formatPhone } from '../../../utils/phoneFormat'
 import EditBookingModal from '../../booking/EditBookingModal'
 import BookingNote from '../../booking/BookingNote'
@@ -365,7 +365,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
           <div className="space-y-1.5">
             <div className="flex justify-between"><span className="text-chicken-brown/60">客人</span><span className="font-bold">{booking.name}</span></div>
             <div className="flex justify-between"><span className="text-chicken-brown/60">電話</span><span className="tabular-nums">{formatPhone(booking.phone)}</span></div>
-            <div className="flex justify-between"><span className="text-chicken-brown/60">人數</span><span>{booking.guests} 位{splitSuffix(booking)}</span></div>
+            <div className="flex justify-between"><span className="text-chicken-brown/60">人數</span><span>{guestsLabel(booking)}{isGuestsUnknown(booking) ? `（先以 ${booking.guests} 位計）` : splitSuffix(booking)}</span></div>
             <BookingNote booking={booking} full />
             {isCombo && (
               <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs font-bold text-amber-800">
@@ -610,7 +610,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
                 </p>
                 {/* 用餐中加人／補過敏備註：原地改（只開放人數＋備註，桌位不動）；取代原本空殼的「訂單明細」 */}
                 <div className={canRevertArrival(booking) ? 'grid grid-cols-2 gap-2' : ''}>
-                  <button onClick={() => setEditingBooking(true)} className={`${SEAT_SECONDARY} w-full text-sm`}>改人數／備註</button>
+                  <button onClick={() => setEditingBooking(true)} className={`${SEAT_SECONDARY} w-full text-sm`}>{isGuestsUnknown(booking) ? '補填人數／備註' : '改人數／備註'}</button>
                   {canRevertArrival(booking) && <button onClick={handleRevertArrival} title="按錯「到了」：改回待到，桌位保留給這組" className={`${SEAT_SECONDARY} w-full text-sm`}>其實還沒到</button>}
                 </div>
                 {/* 次要：直接釋出（已清桌完成），降權重、較小較淡；不問確認，toast 帶「復原釋出」 */}

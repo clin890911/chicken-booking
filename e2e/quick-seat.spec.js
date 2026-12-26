@@ -66,8 +66,8 @@ test('現場：點桌 → 選人數 → 滑動帶位 → 入座成功', async ({
   await slideToSeat(page)
   await expect(page.getByText(new RegExp(`→ ${tableNo} 已入座`))).toBeVisible()
 
-  // 入座後面板清空，可以直接帶下一組；人數回到「未選」（C 包 #14），確認鈕先講人數
-  await expect(page.getByRole('button', { name: '先選人數' })).toBeVisible()
+  // 入座後面板清空，可以直接帶下一組；人數回到「未選」（C 包 #14），確認鈕提示選桌
+  await expect(page.getByRole('button', { name: '請先選桌' })).toBeVisible()
 })
 
 test('現場：先點桌再選人數（反序）也能帶位，且滑桿未湊齊時鎖住', async ({ page }) => {
@@ -216,4 +216,30 @@ test('現場：「沿用上一組」不可把上一組的過敏註記帶給下�
 
   await reuse.click()
   await expect(page.getByPlaceholder('例：靠窗、慶生、過敏')).toHaveValue('靠窗')
+})
+
+test('現場：不選人數，點桌就能入座；之後在抽屜補填人數', async ({ page }) => {
+  await loginToOps(page)
+  // 借建議桌拿一張可用的桌號，再重新整理回到「人數未選」
+  await page.getByRole('button', { name: '2 位', exact: true }).click()
+  const tableNo = await readSuggestedTable(page)
+  await page.getByRole('button', { name: '2 位', exact: true }).click()
+  await page.reload()
+  const seat = page.getByTestId('walkin-seat')
+  await expect(seat).toHaveText('請先選桌')
+
+  const table = page.locator(`svg g:has(:text-is("${tableNo}"))`).first()
+  await table.click()
+  await expect(seat).toHaveText(`確認入座 · 現場客 · ${tableNo}（人數未填）`)
+  await seat.click()
+  await expect(page.getByText(new RegExp(`→ ${tableNo} 已入座`))).toBeVisible()
+
+  await table.click()
+  await expect(page.getByText(/人數未填（先以 \d+ 位計）/)).toBeVisible()
+  await page.getByRole('button', { name: '補填人數／備註' }).click()
+  await expect(page.getByTestId('edit-guests-unknown')).toBeVisible()
+  await page.getByRole('dialog').getByRole('button', { name: '3 位', exact: true }).click()
+  await page.getByRole('button', { name: '儲存變更' }).click()
+  await expect(page.getByRole('button', { name: '改人數／備註' })).toBeVisible()
+  await expect(page.getByText(/人數未填/)).toHaveCount(0)
 })

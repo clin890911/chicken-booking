@@ -7,7 +7,7 @@
 // 後端：localStorage（v0），未來切到 Firestore 只改本檔
 import * as customerService from './customerService'
 import * as tableService from './tableService'
-import { splitFields, normalizeSplit, forcedChildNotes } from '../utils/partySplit'
+import { splitFields, normalizeSplit, forcedChildNotes, knownGuests, csvNoteText } from '../utils/partySplit'
 import { squeezeSeats } from '../utils/capacity'
 import { formatAttribution } from '../utils/adAttribution'
 import * as localStore from './localStore'
@@ -131,6 +131,7 @@ export function create(data) {
     guests: Number(data.guests) || 1,
     // 大人／小孩（選填）：只在有小孩時寫入，且一律由總人數回推，保證 guests = adults + children
     ...splitFields(Number(data.guests) || 1, data.children),
+    ...(data.guestsUnknown === true ? { guestsUnknown: true } : {}),
     date: data.date,
     timeSlot: data.timeSlot,
     notes: {
@@ -166,7 +167,7 @@ export function create(data) {
       phone: booking.phone,
       name: booking.name,
       lineUserId: booking.lineUserId,
-      partySize: booking.guests,
+      partySize: knownGuests(booking), // 未填人數不把暫記的席數累計進顧客檔
       source: booking.source,
       notes: booking.notes.text,
     })
@@ -215,6 +216,8 @@ export function updateByStaff(id, patch) {
   const shouldUnassign = slotChanged
     || (guestsChanged && booking.status !== 'arrived' && !guestsFitHeldTables(booking, patch.guests))
   const cleanPatch = { ...patch }
+  // 補填／改了人數 → 不再是「人數未填」（到店改人數等路徑只送 guests，也在這裡一併清掉）
+  if (booking.guestsUnknown && guestsChanged && patch.guestsUnknown === undefined) cleanPatch.guestsUnknown = false
   let releasedTables = []
   if (shouldUnassign && booking.assignedTableId) {
     cleanPatch.assignedTableId = null
@@ -495,7 +498,7 @@ export function exportCSV() {
   const rows = list.map(b => [
     b.id, b.name, b.phone, b.guests, b.date, b.timeSlot, b.assignedTableId || '',
     b.notes?.pet ? 'Y' : '', b.notes?.child ? 'Y' : '', b.notes?.mobility ? 'Y' : '',
-    b.notes?.text || '', b.source, formatAttribution(b.attribution), b.status, b.createdAt
+    csvNoteText(b), b.source, formatAttribution(b.attribution), b.status, b.createdAt
   ])
   const escape = (v) => {
     const s = String(v ?? '')

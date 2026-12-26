@@ -1,3 +1,4 @@
+import { guestsLabel } from '../../utils/partySplit'
 import { memo } from 'react'
 import { STATUS_MAP, SOURCE_MAP } from './bookingLabels'
 import { formatBookingTables } from '../../utils/bookingTables'
@@ -14,7 +15,7 @@ function ArchivedBookingCard({ booking: b }) {
       <div className="flex items-center gap-2 flex-wrap text-sm">
         <span className="font-bold tabular-nums text-chicken-brown">{b.timeSlot || '—'}</span>
         <span className="font-bold text-chicken-brown truncate">{b.name || '未填姓名'}</span>
-        <span className="tabular-nums text-chicken-brown/70">{b.guests || 0} 位</span>
+        <span className="tabular-nums text-chicken-brown/70">{guestsLabel(b)}</span>
         {b.assignedTableId && <span className="text-xs text-chicken-brown/60">桌 {formatBookingTables(b)}</span>}
         <span className={`ml-auto shrink-0 text-[10px] font-bold px-2 py-0.5 rounded-full ${st.color}`}>{st.label}</span>
       </div>

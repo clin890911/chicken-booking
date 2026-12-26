@@ -26,18 +26,16 @@ test('新增訂位：缺漏清單即時提示 → 補齊 → 建立成功', asyn
   // 進「新增」sub-tab
   await page.getByRole('button', { name: /新增/ }).click()
 
-  // 初始：人數預設 2、日期預設今天 → 底部黏性列收成一列「還差」pills（電話/姓名），確認鈕也在、不帶摘要。
+  // 初始：人數預設 2、日期預設今天 → 底部黏性列收成一列「還差」pills（姓名；電話選填不列），確認鈕也在、不帶摘要。
   // 「時段」今天會預選下一個可訂時段（打烊後才沒有可預選的），所以不在這裡斷言。
   const stillMissing = page.getByText('還差', { exact: true })
   await expect(stillMissing).toBeVisible()
-  await expect(page.getByRole('button', { name: '電話', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '姓名', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '確認新增', exact: true })).toBeVisible()
 
-  // 補電話、姓名 → 電話／姓名從缺漏清單消失
+  // 補電話、姓名 → 姓名從缺漏清單消失
   await page.getByPlaceholder('0912345678').fill('0933111222')
   await page.getByPlaceholder('王小姐').fill('測試客')
-  await expect(page.getByRole('button', { name: '電話', exact: true })).toHaveCount(0)
   await expect(page.getByRole('button', { name: '姓名', exact: true })).toHaveCount(0)
 
   // 日期點「明天」chip（避免今天的過時時段干擾）→ 選 18:00
@@ -135,4 +133,16 @@ test('新增訂位：公休日整天仍不可選（線上已關放行不含公�
   await expect(slot).toBeVisible()
   await expect(slot).toBeDisabled()
   await expect(slot).toContainText('已關閉')
+})
+
+test('沒拿到電話也能登記訂位（來源＝電話）', async ({ page }) => {
+  await page.goto('/login')
+  await page.getByRole('button', { name: /模擬登入/ }).click()
+  await expect(page).toHaveURL(/\/admin/)
+  await page.getByRole('button', { name: /新增/ }).click()
+  await page.getByPlaceholder('王小姐').fill('無電話客')
+  await page.getByRole('button', { name: /^明天/ }).click()
+  await page.getByRole('button', { name: /18:00/ }).click()
+  await page.getByRole('button', { name: /確認新增 · .*沒留電話/ }).click()
+  await expect(page.getByText(/無電話客 2 位 · .*18:00 已建立/)).toBeVisible()
 })

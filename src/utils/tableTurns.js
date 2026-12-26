@@ -65,6 +65,7 @@ export function buildTableTurns(tables, bookings, groupReservations, today) {
       status: soloTurnStatus(b, byNumber[b.assignedTableId]),
       time: b.timeSlot || '',
       guests: Number(b.guests) || 0,
+      ...(b.guestsUnknown === true ? { guestsUnknown: true } : {}),
       label: b.name || '訂位',
       bookingId: b.id,
       source: b.source || null,

@@ -5,7 +5,7 @@ import { todayTab } from './helpers/opsToday'
 
 // 選客入座 C 包「左欄表單與按鈕」（2026-11-27，docs/ux-review-seating-20261127 walkthrough #8 #11 #13 #14 #20）：
 //   #8  選桌前／選桌後／入座後，姓氏「陳」與人數「4 位」鍵的座標完全不變（iPad 橫 1180×820、直 820×1180）
-//   #14 入座後人數回到「未選」，確認鈕「先選人數」停用
+//   #14 入座後人數回到「未選」，確認鈕「請先選桌」停用
 //   #13 用餐中剛入座 <5 分：抽屜主鈕是「換桌」
 //   #11 手機：跳轉鈕 in-flow，不蓋任何可點元素（elementFromPoint）；點桌後自動捲回確認鈕
 //   #20 觸控：其他姓氏／姓氏鈕／人數鈕／9+／地圖摘要排程分頁的可點範圍 ≥44px（elementFromPoint 量外擴區）
@@ -95,8 +95,8 @@ for (const vp of [{ name: 'iPad 橫', width: 1180, height: 820, tag: 'ipadL' }, 
     const seated = { chen: await box(chen), four: await box(four) }
     expect(seated, '入座後').toEqual(before)
 
-    // #14：人數回到未選、確認鈕「先選人數」停用；1–8 位一顆都沒按下
-    await expect(seat).toHaveText('先選人數')
+    // #14：人數回到未選、確認鈕「請先選桌」停用；1–8 位一顆都沒按下
+    await expect(seat).toHaveText('請先選桌')
     await expect(seat).toBeDisabled()
     for (let n = 1; n <= 8; n++) await expect(page.getByRole('button', { name: `${n} 位`, exact: true })).toHaveAttribute('aria-pressed', 'false')
     // 沿用上一組 → 4 位亮起（位置仍不變）
@@ -237,7 +237,7 @@ test.describe('手機 390×844', () => {
     await expect(seat).toContainText('103')
     await expect.poll(() => seat.evaluate(el => { const r = el.getBoundingClientRect(); const h = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return r.top >= 0 && r.bottom <= innerHeight && (h === el || el.contains(h)) }), { timeout: 4000 }).toBe(true)
     await seat.tap()
-    await expect(seat).toHaveText('先選人數')
+    await expect(seat).toHaveText('請先選桌')
   })
 
   test('#20 手機：姓氏鈕可點寬 ≥44（含外擴）、人數鈕寬高 ≥44', async ({ page }) => {
