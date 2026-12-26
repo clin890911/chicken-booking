@@ -51,6 +51,13 @@ test('月曆點日期 → 直接進當日排位（不自動帶客人、不給建
 
   // 當天全部訂位（散客＋團體；取消的何先生不列）
   const panel = page.getByTestId('day-seating')
+  // 進來預設「全天」：全部場次的訂位分段列出；地圖先標明用哪個場次的桌況
+  await expect(page.getByTestId('day-seating-summary')).toContainText('全天 16 組・未配桌 9')
+  await expect(page.getByTestId('map-seating-label')).toBeVisible()
+  await expect(panel.getByTestId('day-seating-section-lunch1')).toBeVisible()
+  // 點場次才只看該場次
+  await page.getByLabel('場次').getByRole('button', { name: /午餐第一批/ }).click()
+  await expect(page.getByTestId('map-seating-label')).toHaveCount(0)
   await expect(page.getByTestId('day-seating-summary')).toContainText('午餐第一批 7 組・未配桌 3')
   await expect(panel.getByText('山水旅行社')).toBeVisible()
   await expect(panel.getByText('團保 201、202、203')).toBeVisible()
@@ -95,6 +102,9 @@ test('月曆點日期 → 直接進當日排位（不自動帶客人、不給建
   await expect(banner(page)).toHaveCount(0)
   await expect(panel.locator('[data-key][aria-pressed="true"]')).toHaveCount(0)
   await page.getByLabel('場次').getByRole('button', { name: /午餐第一批/ }).click()
+  // 回到「全天」恢復全部訂位
+  await page.getByLabel('場次').getByRole('button', { name: /全天/ }).click()
+  await expect(page.getByTestId('day-seating-summary')).toContainText('全天 16 組・未配桌 8')
 
   // 直向也能用
   await page.setViewportSize({ width: 820, height: 1180 })
@@ -142,7 +152,7 @@ test('已配桌：改桌 → 取消配桌 → 復原', async ({ page }) => {
   await page.getByRole('button', { name: '確認', exact: true }).click()
   await expect(page.getByText('王小姐（4 位）已配到 111')).toBeVisible()
   expect(await storedBooking(page, '王小姐')).toMatchObject({ assignedTableId: '111', extraTableIds: [] })
-  await expect(page.getByTestId('day-seating').getByText('桌 111')).toBeVisible()
+  await expect(row(page, '王小姐')).toContainText('桌 111')
 
   await row(page, '王小姐').click()
   await page.getByRole('button', { name: '取消配桌' }).click()
@@ -214,7 +224,7 @@ test('規劃頁：排位控制列上就有「當日總覽」分頁，一下回�
   await expect(page.getByTestId('day-seating')).toHaveCount(0)
 })
 
-test('訂位頁當日排位：選中訂位就有訂位卡的動作——聯絡、編輯、交班、更多（含取消訂位：保留確認框＋復原）', async ({ page }) => {
+test('訂位頁當日排位：選中訂位就有訂位卡的動作全部攤開——編輯、顧客紀錄、取消訂位（保留確認框＋復原）', async ({ page }) => {
   await loginWithDemo(page)
   await page.locator('aside').getByRole('button', { name: '訂位' }).click()
   await page.getByRole('button', { name: /日曆/ }).click()
@@ -223,9 +233,9 @@ test('訂位頁當日排位：選中訂位就有訂位卡的動作——聯絡�
 
   await row(page, '王小姐').click()
   const detail = page.getByTestId('day-seating-detail')
-  await expect(detail.getByRole('link', { name: /聯絡 王小姐/ })).toHaveAttribute('href', 'tel:0912000101')
+  await expect(detail.getByRole('link', { name: /聯絡/ })).toHaveCount(0) // 2026-12-26 拿掉
   await expect(detail.getByRole('button', { name: '改桌' })).toBeVisible()
-  await expect(detail.getByRole('button', { name: '交班事項' })).toBeVisible()
+  await expect(detail.getByRole('button', { name: '交班事項' })).toHaveCount(0)
   await shot(page, '09-bookings-actions')
 
   // 編輯：走既有 EditBookingModal
@@ -234,12 +244,12 @@ test('訂位頁當日排位：選中訂位就有訂位卡的動作——聯絡�
   await page.getByRole('button', { name: '取消', exact: true }).click()
   await expect(page.getByText(/編輯訂位 · #DEMO-/)).toHaveCount(0)
 
-  // 更多：訂位詳情（未來日沒有 No-show）
-  await detail.getByLabel('王小姐 更多操作').click()
-  await expect(detail.getByRole('button', { name: '訂位詳情（顧客紀錄）' })).toBeVisible()
+  // 沒有「更多」選單；未來日沒有 No-show
+  await expect(detail.locator('summary')).toHaveCount(0)
+  await expect(detail.getByRole('button', { name: '顧客紀錄' })).toBeVisible()
   await expect(detail.getByRole('button', { name: '標 No-show' })).toHaveCount(0)
 
-  // 取消訂位（在「更多」裡，同訂位卡）：確認框保留（LINE 通知收不回）→ 取消 → 清單不再列 → 復原
+  // 取消訂位：確認框保留（LINE 通知收不回）→ 取消 → 清單不再列 → 復原
   await detail.getByRole('button', { name: '取消訂位' }).click()
   await expect(page.getByText('取消 王小姐 11:00 的訂位？')).toBeVisible()
   await page.getByRole('button', { name: '取消訂位', exact: true }).last().click()
@@ -308,6 +318,23 @@ test('今天：開桌前 30 分內配桌＝現場指派（鎖桌、非空桌不�
 
 test.describe('手機直向', () => {
   test.use({ viewport: { width: 390, height: 844 }, hasTouch: true, isMobile: true })
+
+  test('控制列不溢出：場次鈕換行、每顆都看得到，頁面不可水平捲', async ({ page }) => {
+    await loginWithDemo(page)
+    await page.locator('nav.lg-bottomnav button', { hasText: '規劃' }).tap()
+    await page.getByRole('button', { name: new RegExp(`^11月3日`) }).tap()
+    await expect(page.getByTestId('day-seating')).toBeVisible()
+    for (const name of [/全天/, /午餐第一批/, /午餐第二批/, /晚餐第一批/]) {
+      await expect(page.getByLabel('場次').getByRole('button', { name })).toBeInViewport({ ratio: 1 })
+    }
+    const over = await page.evaluate(() => {
+      const c = document.querySelector('[data-testid=admin-content]')
+      const d = document.documentElement
+      return { content: c.scrollWidth - c.clientWidth, doc: d.scrollWidth - d.clientWidth }
+    })
+    expect(over.content).toBeLessThanOrEqual(0)
+    expect(over.doc).toBeLessThanOrEqual(0)
+  })
 
   test('點客人捲到橫幅與地圖；取消回清單原位；引導不寫方位', async ({ page }) => {
     await loginWithDemo(page)

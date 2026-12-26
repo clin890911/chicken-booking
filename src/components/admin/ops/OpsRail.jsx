@@ -24,7 +24,8 @@ export default function OpsRail({
   // canWalkIn：無散客入座權限（唯讀角色 kitchen）時整個帶位籤不渲染——面板底部的「確認入座」會寫 bookings＋tables
   canWalkIn = true,
   walkinGuests, onWalkinGuestsChange, walkinTables, onRemoveWalkinTable, onClearWalkinTables,
-  walkinWarning, onWalkinSeat, lastParty, onLocateSuggestion, onApplySuggestion, showNextWaitlist, onNextWaitlist,
+  walkinMulti = false, walkinAutoMulti = false, onToggleWalkinMulti = null, walkinExcess = null,
+  walkinWarning, onWalkinSeat, lastParty, walkinRestore = null, onWalkinRestored, onLocateSuggestion, onApplySuggestion, showNextWaitlist, onNextWaitlist,
 }) {
   const { bookings, waitlist, groupReservations, tables } = useBooking()
   const today = todayStr()
@@ -104,9 +105,15 @@ export default function OpsRail({
           tables={walkinTables}
           onRemoveTable={onRemoveWalkinTable}
           onClearTables={onClearWalkinTables}
+          multi={walkinMulti}
+          autoMulti={walkinAutoMulti}
+          onToggleMulti={onToggleWalkinMulti}
+          excess={walkinExcess}
           warning={walkinWarning}
           onSeat={onWalkinSeat}
           lastParty={lastParty}
+          restore={walkinRestore}
+          onRestored={onWalkinRestored}
           onOpenTable={onFocusTable}
         />
       ) : (

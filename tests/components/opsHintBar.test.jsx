@@ -34,6 +34,22 @@ describe('OpsHintBar：常駐一條＋有事才出現的提示', () => {
     expect(container.querySelector('[aria-label="需要處理"]')).toBeNull()
   })
 
+  it('顏色只留給例外：danger 紅、warn 琥珀有底色；將到／候位是中性（不含 sky／violet）', () => {
+    state.tables = [
+      T('105', { status: 'cleaning', updatedAt: iso(18, 50) }),
+      T('107', { status: 'dining', seatedAt: iso(16, 0) }),
+    ]
+    state.bookings = [{ id: 'S1', guests: 4, status: 'confirmed', date: '2026-10-10', timeSlot: '19:30' }]
+    state.waitlist = [{ id: 'W1', status: 'waiting', partySize: 4 }]
+    mount({})
+    expect(alertBtn('overtime').className).toContain('bg-red-50')
+    expect(alertBtn('cleaning').className).toContain('bg-amber-50')
+    for (const k of ['soon', 'waitlist']) {
+      expect(alertBtn(k).className).not.toMatch(/sky|violet|red|amber/)
+      expect(alertBtn(k).className).toContain('bg-white')
+    }
+  })
+
   it('有事：只列非 0 項，依急迫度排序；點每一項帶到對的地方', () => {
     state.tables = [
       T('105', { status: 'cleaning', updatedAt: iso(18, 50) }),

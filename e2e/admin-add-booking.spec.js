@@ -1,8 +1,8 @@
 import { test, expect } from '@playwright/test'
 
 // 後台新增訂位（緊湊單頁＋缺漏清單）主線：
-// 缺漏欄位即時列在底部黏性列的「還差」pills（手機上收成一列免遮擋）→ 逐項補齊（日期用「明天」chip）
-// → 填齊後才出現確認鈕 → 建立成功。
+// 缺漏欄位即時列在底部操作列的「還差」pills → 逐項補齊（日期用「明天」chip）
+// → 確認鈕一直都在，填齊後帶出日期時段摘要 → 建立成功。
 // 後台本機模式以 localStorage 為後端；攔截 admin* 雲端端點。
 
 test.beforeEach(async ({ page }) => {
@@ -26,13 +26,13 @@ test('新增訂位：缺漏清單即時提示 → 補齊 → 建立成功', asyn
   // 進「新增」sub-tab
   await page.getByRole('button', { name: /新增/ }).click()
 
-  // 初始：人數預設 2、日期預設今天 → 底部黏性列收成一列「還差」pills（電話/姓名），無確認鈕。
+  // 初始：人數預設 2、日期預設今天 → 底部黏性列收成一列「還差」pills（電話/姓名），確認鈕也在、不帶摘要。
   // 「時段」今天會預選下一個可訂時段（打烊後才沒有可預選的），所以不在這裡斷言。
   const stillMissing = page.getByText('還差', { exact: true })
   await expect(stillMissing).toBeVisible()
   await expect(page.getByRole('button', { name: '電話', exact: true })).toBeVisible()
   await expect(page.getByRole('button', { name: '姓名', exact: true })).toBeVisible()
-  await expect(page.getByRole('button', { name: /確認新增/ })).toHaveCount(0)
+  await expect(page.getByRole('button', { name: '確認新增', exact: true })).toBeVisible()
 
   // 補電話、姓名 → 電話／姓名從缺漏清單消失
   await page.getByPlaceholder('0912345678').fill('0933111222')

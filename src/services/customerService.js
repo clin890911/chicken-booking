@@ -2,18 +2,19 @@
 // 用 phone 當主鍵，自動去重；訂位/候位建立時自動 upsert
 // schema: { phone, name, lineUserId, visits, lastVisit, totalGuests, totalSpend,
 //           notes, allergies, blacklisted, vipTier, archived, source, createdAt, updatedAt }
+import * as localStore from './localStore'
 const STORAGE_KEY = 'chicken_customers_v1'
 
 function read() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '{}')
+    return JSON.parse(localStore.getItem(STORAGE_KEY) || '{}')
   } catch {
     return {}
   }
 }
 
 function write(map) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(map))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(map))
 }
 
 export function normalize(phone) {

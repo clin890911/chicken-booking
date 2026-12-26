@@ -18,8 +18,9 @@ const ALERT_ICON = { overdue: TriangleAlert, overtime: Timer, soon: Clock, clean
 const LEVEL_CLS = {
   danger: 'bg-red-50 border-chicken-red/30 text-chicken-red',
   warn: 'bg-amber-50 border-amber-300 text-amber-800',
-  info: 'bg-sky-50 border-sky-200 text-sky-800',
-  queue: 'bg-violet-50 border-violet-200 text-violet-800',
+  // 顏色只留給例外（方向 B，2026-11）：將到、候位是日常資訊，中性白底細邊深棕字；只有 danger／warn 有色
+  info: 'bg-white border-chicken-brown/20 text-chicken-brown',
+  queue: 'bg-white border-chicken-brown/20 text-chicken-brown',
 }
 
 // 「將到 3 組 · 10 人」：label 小字、主數字大字、單位與人數小字

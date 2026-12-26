@@ -20,7 +20,7 @@ beforeEach(async () => {
   fake = createFakeDb({ 'tables/102': VACANT })
   call = buildAdminPush(fake.db)
   global.fetch = vi.fn(async (url, opts) => {
-    if (String(url).endsWith('/adminPullData')) return { ok: true, json: async () => pullBody() }
+    if (String(url).split('?')[0].endsWith('/adminPullData')) return { ok: true, json: async () => pullBody() }
     const r = await call('manager', JSON.parse(opts.body))
     return { ok: r.code < 400, status: r.code, json: async () => r.body }
   })

@@ -1,5 +1,6 @@
 import { formatDate, todayStr } from '../utils/timeSlots'
 import { splitFields } from '../utils/partySplit'
+import * as localStore from './localStore'
 // waitlistService：候位記錄管理
 // 使用情境：客人現場到店、桌位已滿，門口取號加入候位
 // schema: { id, takenAt, name, phone, partySize, lineUserId, estimatedMin,
@@ -9,14 +10,14 @@ const STORAGE_KEY = 'chicken_waitlist_v1'
 
 function read() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    return JSON.parse(localStore.getItem(STORAGE_KEY) || '[]')
   } catch {
     return []
   }
 }
 
 function write(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(list))
 }
 
 function uid() {

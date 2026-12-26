@@ -55,7 +55,7 @@ test.beforeEach(async ({ page }) => {
     route.fulfill({ status: 200, contentType: 'application/json', body: JSON.stringify({ ok: false }) }))
 })
 
-test('報到列列出未配桌的訂位 → 到了·選桌 → 點桌 → 確認入座（3 下）；復原 → 回未配桌、桌回空桌', async ({ page }) => {
+test('報到列列出未配桌的訂位 → 到了·選桌 → 點桌（2 下，一點即成）；復原 → 回未配桌、桌回空桌', async ({ page }) => {
   await page.clock.setFixedTime(at('11:40'))
   await seed(page, { tables: [mkTable('105'), mkTable('106', { y: 462 })], bookings: [LIN] })
   await loginToOps(page)
@@ -69,17 +69,16 @@ test('報到列列出未配桌的訂位 → 到了·選桌 → 點桌 → 確認
   await strip.getByRole('button', { name: '林先生 到了，選桌入座' }).click(); taps++
   await expect(page.getByText(/到了 · 選桌入座：林先生 3 位/)).toBeVisible()
   await mapTable(page, '105').click(); taps++
-  await page.getByRole('button', { name: '確認入座', exact: true }).click(); taps++
-  expect(taps).toBeLessThanOrEqual(3)
+  expect(taps).toBeLessThanOrEqual(2)
 
-  await expect(page.getByText('林先生（3 位）已入座 105')).toBeVisible()
+  await expect(page.getByText('✓ 林先生 3 位 → 105 已入座')).toBeVisible()
   let { bookings, tables } = await readState(page)
   expect(bookings.find(b => b.id === LIN.id)).toMatchObject({ status: 'arrived', assignedTableId: '105' })
   expect(tables.find(t => t.number === '105')).toMatchObject({ status: 'dining', currentBookingId: LIN.id })
   await expect(page.getByText('等報到 1')).toHaveCount(0)
 
   // 5 秒內復原：booking 與桌一起倒——訂位回待到且未配桌、桌回空桌 → 又回到報到列
-  await page.getByRole('button', { name: '復原', exact: true }).click()
+  await page.getByRole('button', { name: '復原入座 林先生', exact: true }).click()
   ;({ bookings, tables } = await readState(page))
   expect(bookings.find(b => b.id === LIN.id)).toMatchObject({ status: 'confirmed', assignedTableId: null })
   expect(tables.find(t => t.number === '105')).toMatchObject({ status: 'vacant', currentBookingId: null })
@@ -97,9 +96,8 @@ test('今日訂位卡：未配桌訂位「到了 · 選桌入座」→ 點桌 �
   await expect(card.getByRole('button', { name: /指派/ }).first()).toBeVisible()
   await card.getByRole('button', { name: '林先生 到了，選桌入座' }).click()
   await mapTable(page, '106').click()
-  await page.getByRole('button', { name: '確認入座', exact: true }).click()
 
-  await expect(page.getByText('林先生（3 位）已入座 106')).toBeVisible()
+  await expect(page.getByText('✓ 林先生 3 位 → 106 已入座')).toBeVisible()
   const { bookings, tables } = await readState(page)
   expect(bookings.find(b => b.id === LIN.id)).toMatchObject({ status: 'arrived', assignedTableId: '106' })
   expect(tables.find(t => t.number === '106')).toMatchObject({ status: 'dining', currentBookingId: LIN.id })
@@ -122,14 +120,14 @@ test('選到的桌有重疊預配 → 勾選才解鎖；入座解除那筆預配
   await expect(page.getByText(/105 已排給 12:30 陳小姐.*時間衝突：入座後 陳小姐 要重排/)).toBeVisible()
   const ok = page.getByRole('button', { name: '確認入座', exact: true })
   await expect(ok).toBeDisabled()
-  await page.getByRole('checkbox', { name: /知道了，仍用這桌/ }).check()
+  await page.getByRole('checkbox', { name: /我知道，仍要用這桌/ }).check()
   await ok.click()
 
-  await expect(page.getByText('林先生（3 位）已入座 105')).toBeVisible()
+  await expect(page.getByText('✓ 林先生 3 位 → 105 已入座')).toBeVisible()
   let { bookings } = await readState(page)
   expect(bookings.find(b => b.id === CHEN.id).assignedTableId).toBeNull()
 
-  await page.getByRole('button', { name: '復原', exact: true }).click()
+  await page.getByRole('button', { name: '復原入座 林先生', exact: true }).click()
   ;({ bookings } = await readState(page))
   expect(bookings.find(b => b.id === LIN.id)).toMatchObject({ status: 'confirmed', assignedTableId: null })
   expect(bookings.find(b => b.id === CHEN.id).assignedTableId).toBe('105')

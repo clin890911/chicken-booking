@@ -8,13 +8,17 @@ import TablePickField from './TablePickField'
 import { useToast } from '../ui/Toast'
 import { useBooking } from '../../contexts/BookingContext'
 import { useAuth } from '../../contexts/AuthContext'
-import * as customerService from '../../services/customerService'
+import { useCustomerLookup } from '../../hooks/useCloudHistory'
+import { CloudLookupNote } from './ReturningGuestBadges'
 import { getNoshowCount } from '../../services/bookingService'
 import { todayStr, dayLabel, formatDate, addDays } from '../../utils/timeSlots'
 import { isTableUsableOnDate } from '../../utils/tableAvailability'
 import { HOLD_LEAD_MIN, squeezeSeats, isDayClosedForClosures } from '../../utils/capacity'
 import { nextBookableSlot, slotForDateChange } from '../../utils/staffSlots'
 import HonorificNameField, { composeName, DEFAULT_TITLE } from './ops/HonorificNameField'
+import { saveDraft, saveDraftList, loadDraft, putBackDraft, splitDraftFor, samePhone, reviveDraft, draftHasContent, markPrefillUsed, isPrefillUsed } from '../../utils/bookingDraft'
+import { useKeyboardInset } from '../../hooks/useKeyboardInset'
+import { revealInScroller } from '../../utils/revealInScroller'
 
 // 後台新增訂位 — 電話為先導鍵，自動帶顧客檔
 // 設計：緊湊單頁、由上而下一路填完；缺漏欄位即時列在底部黏性操作列（點 pill 捲到該欄）；
@@ -34,6 +38,10 @@ const NOTE_OPTIONS = [
   { key: 'mobility', label: '行動不便' },
 ]
 
+// 目前開著的那張表單怎麼接回「清空重填」前的內容。toast 的復原鈕可能在切頁後才按：
+// 表單還開著（或重開了）→ 交給它；沒開 → 直接寫回草稿。
+let liveRestore = null
+
 // onAssignTable(booking)：「到桌況圖選」或事後「指派桌」→ 今天去現場指派模式、未來去規劃頁預配（AdminPage 分流）
 // onMoveTable(booking)：存檔後 toast 的「改桌」→ 現場頁 move 模式
 // continuous：連續新增（電話訂位入口專用）——存檔後保留日期＋時段，只清姓名／電話／人數／備註，
@@ -43,49 +51,89 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   const { user } = useAuth()
   const toast = useToast()
 
-  const [phone, setPhone] = useState(initial?.phone || '')
-  const [source, setSource] = useState(initial?.source || 'phone')
+  // 填到一半的草稿（utils/bookingDraft）：切去別頁再回來要還在。只在掛載時決定一次——
+  //   帶著客人的新預填（名冊、現場「其他日期」）→ 照預填，原本的放旁邊（parked），可按「接著填」；
+  //     但同一支電話已有填到一半的 → 接回那張（不另開，免得重複建單）
+  //   只帶日期的新預填（日曆）→ 還原草稿，日期用新點的那天
+  //   沒有新預填 → 直接還原
+  const owner = user?.email || 'staff'
+  const [boot] = useState(() => {
+    const used = !!initial && isPrefillUsed(initial.seq)
+    const person = !!initial && (initial.phone !== undefined || initial.name !== undefined)
+    const draft = loadDraft(owner)
+    let current = draft
+    let others = draft?.parked || []
+    if (draft && initial && !used && person) {
+      ({ current, parked: others } = splitDraftFor(draft, initial.phone))
+      if (!current) return { seed: initial, parked: others }
+    }
+    if (current) {
+      const r = reviveDraft(current, { date: initial && !used ? initial.date : undefined, settings, tables, bookings, groupReservations })
+      return { form: r.form, notice: r.notice, parked: others, skip: initial }
+    }
+    // 帶客人的預填已用過（存檔了或清掉了）→ 不再帶一次，免得同一位客人重複建單
+    return used && person ? { skip: initial } : { seed: initial }
+  })
+  const d0 = boot.form
+  const [restored, setRestored] = useState(!!d0)
+  const [parked, setParked] = useState(boot.parked || []) // 旁邊還沒填完的其他張
+  const [draftNotice, setDraftNotice] = useState(boot.notice || '')
+
+  const [phone, setPhone] = useState(d0?.phone ?? boot.seed?.phone ?? '')
+  const [source, setSource] = useState(d0?.source || boot.seed?.source || 'phone')
   // 姓名＝稱謂＋姓氏快選（與現場帶位同一個元件；免切注音）＋常駐手打欄（全名／罕見姓）。
   // 單姓接稱謂、全名不接（composeName）。存進訂位的仍是同一個 name 字串，資料結構不變。
-  const [title, setTitle] = useState(DEFAULT_TITLE)
-  const [surname, setSurname] = useState(null)
-  const [customName, setCustomName] = useState(initial?.name || '')
+  const [title, setTitle] = useState(d0?.title || DEFAULT_TITLE)
+  const [surname, setSurname] = useState(d0?.surname ?? null)
+  const [customName, setCustomName] = useState(d0?.customName ?? boot.seed?.name ?? '')
   const name = composeName(title, surname, customName.trim())
-  const [guests, setGuests] = useState(2)
-  const [kids, setKids] = useState(0) // 小孩數（大人＝guests−kids）；guests 仍是總人數、容量邏輯只讀它
+  const [guests, setGuests] = useState(d0?.guests ?? 2)
+  const [kids, setKids] = useState(d0?.kids ?? 0) // 小孩數（大人＝guests−kids）；guests 仍是總人數、容量邏輯只讀它
   // 有小孩 →「兒童」自動勾且鎖住。notes.child 只記店員自己點的；有效值＝自己點的 || 有小孩，
   // 所以小孩改回 0 時：自動勾的會跟著取消、店員自己勾的保留。
   const hasKids = normalizeSplit(guests, kids).children > 0
-  const [date, setDate] = useState(todayStr())
+  const [date, setDate] = useState(d0?.date || todayStr())
   const [showCalendar, setShowCalendar] = useState(false)
   // 今天 → 預選下一個可訂時段（接電話大多訂接下來的場，多數不必改）
-  const [timeSlot, setTimeSlot] = useState(() => nextBookableSlot({ settings, tables, bookings, groupReservations, date: todayStr(), guests: 2 }))
+  const [timeSlot, setTimeSlot] = useState(() => d0 ? d0.timeSlot : nextBookableSlot({ settings, tables, bookings, groupReservations, date: todayStr(), guests: 2 }))
   // 店員是否真的點過時段。「今天自動預選」不算：沒點過 → 換到非今天要清空（缺時段提示才會回來，
   // 否則接電話時預選的今天時段會被默默沿用到別天，訂錯時間）；點過 → 才走「新日期同時段仍可訂就保留」。
-  const slotTouched = useRef(false)
-  const pickSlot = (t) => { slotTouched.current = true; setTimeSlot(t); setTableNotice('') }
-  const [notes, setNotes] = useState({ pet: false, child: false, mobility: false, text: '' })
+  const slotTouched = useRef(!!d0?.slotTouched)
+  const [slotPickSeq, setSlotPickSeq] = useState(0) // 點到跟預選同一個時段時值沒變，靠它讓草稿記下「點過了」
+  const pickSlot = (t) => { slotTouched.current = true; setSlotPickSeq(n => n + 1); setTimeSlot(t); setTableNotice(''); setDraftNotice('') }
+  const [notes, setNotes] = useState(d0?.notes || { pet: false, child: false, mobility: false, text: '' })
   // 桌位選擇：'unset'＝店員還沒點過（不預選任何桌；店主 2026-11 拍板：建議桌只列出、不自動選）｜
   // 桌號＝店員明確點選的桌｜'map'＝到桌況圖選｜'none'＝店員點了「先不指派」
-  const [tablePick, setTablePick] = useState('unset')
+  const [tablePick, setTablePick] = useState(d0?.tablePick || 'unset')
   const [tableNotice, setTableNotice] = useState('')
   const [busy, setBusy] = useState(false)
   const [attempted, setAttempted] = useState(false) // 按過提交才顯示欄位級紅框
 
+  const rootRef = useRef(null)
+  // 手機的確認列與子分頁列是 sticky、疊在捲動區上：把欄位捲進畫面時要扣掉它們的高度（iPad 兩者都在捲動區外，不扣）
+  const revealField = (el, smooth = false) => {
+    const bar = confirmBarRef.current
+    const css = bar && window.getComputedStyle(bar)
+    const overlay = css?.position === 'sticky'
+    revealInScroller(el, {
+      clear: overlay ? bar.offsetHeight + (parseFloat(css.bottom) || 0) : 0,
+      clearTop: overlay ? bar.closest('[data-fill-page]')?.querySelector('[data-sticky-bar]')?.offsetHeight || 0 : 0,
+      smooth,
+    })
+  }
+  // 螢幕鍵盤蓋住內容區多少 → 確認列往上讓（iPad 靠根元素 padding；手機另外把 sticky 的 bottom 墊高）
+  const keyboardInset = useKeyboardInset(rootRef, { within: '[data-testid="admin-content"]', reveal: revealField })
   const phoneRef = useRef(null)
   const nameRef = useRef(null)
   const guestsRef = useRef(null)
   const slotRef = useRef(null)
+  const confirmBarRef = useRef(null)
 
   // 自動帶顧客檔
-  const matchedCustomer = useMemo(() => {
-    if (phone.length < 4) return null
-    const c = customerService.getByPhone(phone)
-    if (c) return c
-    // 部分模糊：用 search
-    const matches = customerService.search(phone)
-    return matches.length === 1 ? matches[0] : null
-  }, [phone])
+  // 本機（日期窗內）找不到、電話滿 8 碼 → 向雲端查老顧客檔（見 hooks/useCloudHistory）。
+  // 雲端查到的顧客在建立訂位時由 bookingService.create 收進本機，不會另建空白顧客檔。
+  const customerLookup = useCustomerLookup(phone)
+  const matchedCustomer = customerLookup.customer
 
   const noshowCount = phone ? getNoshowCount(phone) : 0
 
@@ -119,12 +167,69 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   // initial.seq 變更時才重帶（AddBookingView 已掛載時也生效）。
   useEffect(() => {
     if (!initial) return
+    markPrefillUsed(initial.seq)
+    if (initial === boot.skip) return // 還原草稿時日期已套用；用過的客人預填不再帶
+    if (initial.date) baseline.current = { date: initial.date, timeSlot: '' }
     if (initial.phone !== undefined) setPhone(initial.phone)
     if (initial.name !== undefined) { setCustomName(initial.name); setSurname(null) }
     if (initial.source) setSource(initial.source)
     if (initial.date) setDate(initial.date)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [initial?.seq])
+
+  // 每次改動就存草稿（切頁是直接卸載，沒有「離開前」可以攔）。沒內容＝不留；旁邊那張（parked）要接回來。
+  const baseline = useRef({ date: boot.skip && !d0 ? todayStr() : (boot.seed?.date || todayStr()), timeSlot: '' })
+  const currentForm = () => ({ phone, source, title, surname, customName, guests, kids, date, timeSlot, slotTouched: slotTouched.current, notes, tablePick })
+  // 名冊帶進來、除了姓名電話（與顧客檔自動帶的備註）什麼都沒動過
+  const isPristine = (form) => {
+    const seed = boot.seed || (d0?.pristine ? { phone: d0.phone, name: d0.customName } : null)
+    if (!seed || (seed.phone === undefined && seed.name === undefined)) return false
+    if (form.phone !== (seed.phone || '') || form.customName !== (seed.name || '')) return false
+    const auto = !!form.notes.text && form.notes.text === matchedCustomer?.notes
+    return !draftHasContent({ ...form, phone: '', customName: '', notes: { ...form.notes, text: auto ? '' : form.notes.text } }, baseline.current)
+  }
+  useEffect(() => {
+    const form = currentForm()
+    if (draftHasContent(form, baseline.current)) saveDraft(owner, { ...form, pristine: isPristine(form), parked })
+    else saveDraftList(owner, parked)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [owner, phone, source, title, surname, customName, guests, kids, date, timeSlot, slotPickSeq, notes, tablePick, parked, matchedCustomer?.notes])
+  const applyForm = (f) => {
+    lastDateRef.current = f.date // 日期與時段一起換，不走「換日重選時段」
+    slotTouched.current = !!f.slotTouched
+    setPhone(f.phone); setSource(f.source); setTitle(f.title); setSurname(f.surname); setCustomName(f.customName)
+    setGuests(f.guests); setKids(f.kids); setDate(f.date); setTimeSlot(f.timeSlot); setNotes(f.notes)
+    setTablePick(f.tablePick); setTableNotice(''); setAttempted(false)
+  }
+  const blankForm = () => ({
+    phone: '', source: 'phone', title: DEFAULT_TITLE, surname: null, customName: '', guests: 2, kids: 0, date: todayStr(), slotTouched: false,
+    timeSlot: nextBookableSlot({ settings, tables, bookings, groupReservations, date: todayStr(), guests: 2 }),
+    notes: { pet: false, child: false, mobility: false, text: '' }, tablePick: 'unset',
+  })
+  const startOver = () => {
+    const before = currentForm()
+    const rest = parked
+    baseline.current = { date: todayStr(), timeSlot: '' }
+    applyForm(blankForm()); setRestored(false); setDraftNotice('')
+    toast.action('已清空，可以重填', { label: '↩ 復原', onClick: () => {
+      if (!liveRestore) return putBackDraft(owner, before, rest)
+      if (liveRestore.owner === owner) liveRestore.run(before)
+    } }, { duration: 8000 })
+  }
+  // 接著填旁邊的某一張；目前這張若有內容就換到旁邊，都不丟
+  const switchTo = (form, others) => {
+    const cur = currentForm()
+    const r = reviveDraft(form, { settings, tables, bookings, groupReservations })
+    const keep = draftHasContent(cur, baseline.current) ? [cur] : []
+    baseline.current = { date: todayStr(), timeSlot: '' }
+    applyForm(r.form); setDraftNotice(r.notice); setParked([...keep, ...others]); setRestored(true)
+  }
+  useEffect(() => {
+    const mine = { owner, run: (form) => switchTo(form, parked) }
+    liveRestore = mine
+    return () => { if (liveRestore === mine) liveRestore = null }
+  })
+  const draftLabel = (f) => [composeName(f.title, f.surname, String(f.customName || '').trim()) || f.phone || '未填姓名', dayLabel(f.date), f.slotTouched && f.timeSlot, `${f.guests} 位`].filter(Boolean).join(' · ')
 
   // 來源＝現場：電話選填。現場客常不留電話，過去必填逼得店員填 09000000 這類假號，
   // 而 create 依電話 upsert 顧客檔 → 不同客人被併成同一個顧客檔（過敏備註、no-show 次數全混在一起）。
@@ -204,10 +309,10 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
     : tableChoice?.kind === 'none' ? ' · 先不指派'
     : ''
 
-  // 點「還差」pill：亮出欄位級紅框並捲到該欄（缺欄時不再顯示提交鈕，紅框改由此觸發）
+  // 點「還差」pill 或缺欄時按確認鈕：亮出欄位級紅框並捲到該欄
   const scrollToField = (m) => {
     setAttempted(true)
-    m.ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    if (m.ref.current) revealField(m.ref.current, true)
   }
 
   // 日期快選 chips：今天 / 明天 / 後天 / 其他日期（展開緊湊月曆）
@@ -225,6 +330,17 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
       return { date: d, label: md, sub: `週${wk}`, aria: `${md} 週${wk}（${i} 天後）` }
     })
   }, [])
+  // 店員自己點日期 → 換到別天時段會清空，把時段區帶進畫面（iPad 直向時段在確認列下面，看不到就不知道還要點什麼）。
+  // 只認「點日期」這個動作：名冊／日曆帶日期進來時要停在最上面的電話欄，不可捲走。
+  const [datePickSeq, setDatePickSeq] = useState(0)
+  const pickDate = (d) => { setDate(d); setShowCalendar(false); setDatePickSeq(n => n + 1) }
+  useEffect(() => {
+    if (!datePickSeq) return undefined
+    // 等一格：同一次點擊還會清空時段、讓確認列多出「時段」標籤，要用變動後的版面量
+    const id = requestAnimationFrame(() => { if (slotRef.current) revealField(slotRef.current, true) })
+    return () => cancelAnimationFrame(id)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [datePickSeq])
   const isQuickDate = quickDates.some(q => q.date === date)
   // 「選月曆」格的小字：選了快選以外的日期 → 已選 M/D；否則提示可展開／收合
   const calSub = !isQuickDate
@@ -292,6 +408,14 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
       setNotes({ pet: false, child: false, mobility: false, text: '' })
       setTablePick('unset'); setTableNotice('')
       setAttempted(false); setShowCalendar(false)
+      // 已存成訂位 → 草稿作廢。要在這裡明確清（onCreated／指派桌會立刻切頁卸載，上面的 effect 來不及跑）；
+      // 保留的日期＋時段是新的起點，不算店員填到一半。
+      baseline.current = { date, timeSlot: continuous ? timeSlot : '' }
+      setRestored(false); setDraftNotice('')
+      // 旁邊若有同一支電話的，也是這位客人 → 一起作廢，免得接回來又建一筆
+      const rest = parked.filter(f => !samePhone(f.phone, phone))
+      setParked(rest)
+      saveDraftList(owner, rest)
       onCreated?.(b)
       if (continuous) {
         phoneRef.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
@@ -305,13 +429,31 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   }
 
   return (
-    <div className="w-full max-w-3xl lg:max-w-6xl mx-auto fillpage:flex fillpage:flex-col fillpage:flex-1 fillpage:min-h-0">
+    <div ref={rootRef} style={{ '--kb': `${keyboardInset}px` }}
+      className="w-full max-w-3xl lg:max-w-6xl mx-auto fillpage:flex fillpage:flex-col fillpage:flex-1 fillpage:min-h-0 pb-[var(--kb,0px)]">
       {/* 版面：手機／直向單欄（客人 → 人數 → 日期時段 → 備註，與過去同順序）；
           lg 以上兩欄——左＝客人＋人數＋備註、右＝日期＋時段＋桌位，
           讓整天的時段在 iPad 橫向 1180×820 一進來就看得到、不必往下捲（接電話時最常改的就是日期時段）。
           頁面捲動第 2 批・A：iPad（md 以上）不整頁捲動——表單區（data-testid=add-form-scroll）自己捲，
           底部確認列固定在下方（高度鏈見 BookingsView／index.css [data-fill-page]，不加固定高）。 */}
       <div data-testid="add-form-scroll" className="fillpage:flex-1 fillpage:min-h-0 fillpage:overflow-y-auto fillpage:overscroll-y-contain fillpage:-mx-1 fillpage:px-1 fillpage:py-1">
+      {(restored || parked.length > 0 || draftNotice) && (
+        <div role="status" data-testid="draft-banner" className="mb-3 rounded-xl border border-amber-300 bg-amber-50 px-3 py-1.5 text-sm font-bold text-amber-900">
+          {restored && (
+            <div className="flex items-center gap-2 min-h-[44px]">
+              <span className="flex-1 min-w-0">已接回上次填到一半的訂位</span>
+              <button type="button" onClick={startOver} className="shrink-0 min-h-[44px] px-3 rounded-lg border border-amber-300 bg-white">清空重填</button>
+            </div>
+          )}
+          {draftNotice && <p className="py-1">{draftNotice}</p>}
+          {parked.map((f, i) => (
+            <div key={i} className="flex items-center gap-2 min-h-[44px]">
+              <span className="flex-1 min-w-0">還有一張填到一半：{draftLabel(f)}</span>
+              <button type="button" onClick={() => switchTo(f, parked.filter((_, k) => k !== i))} className="shrink-0 min-h-[44px] px-3 rounded-lg border border-amber-300 bg-white">接著填</button>
+            </div>
+          ))}
+        </div>
+      )}
       <div className="grid grid-cols-1 gap-3 lg:grid-cols-2 lg:grid-rows-[auto_auto_1fr] lg:items-start">
       {/* === ① 客人 === */}
       <Card className="lg:col-start-1 lg:row-start-1">
@@ -331,7 +473,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
               <div className="mt-2 flex flex-wrap gap-2 text-xs">
                 {matchedCustomer && (
                   <span className="px-2.5 py-1 bg-chicken-green/15 text-chicken-green rounded-full font-bold">
-                    第 {(matchedCustomer.visits || 0) + 1} 次 · 上次 {new Date(matchedCustomer.lastVisit).toLocaleDateString('zh-TW')}
+                    第 {(matchedCustomer.visits || 0) + 1} 次{matchedCustomer.lastVisit ? ` · 上次 ${new Date(matchedCustomer.lastVisit).toLocaleDateString('zh-TW')}` : ''}
                   </span>
                 )}
                 {matchedCustomer?.vipTier && matchedCustomer.vipTier !== 'none' && (
@@ -356,6 +498,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
                 )}
               </div>
             )}
+            <CloudLookupNote lookup={customerLookup} />
           </div>
           <div ref={nameRef} className={attempted && !name.trim() ? 'rounded-xl ring-2 ring-chicken-red/40 p-2 -m-2' : ''}>
             <HonorificNameField
@@ -416,7 +559,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
             <div data-testid="quick-date-row" className="grid grid-cols-4 gap-1.5 sm:grid-cols-8 sm:gap-1">
               {quickDates.map(q => (
                 <button key={q.date} type="button" aria-label={q.aria} aria-pressed={date === q.date}
-                  onClick={() => { setDate(q.date); setShowCalendar(false) }}
+                  onClick={() => pickDate(q.date)}
                   className={`min-h-[44px] min-w-0 px-0.5 py-1.5 rounded-xl border-2 text-sm font-bold leading-tight whitespace-nowrap transition-all ${
                     date === q.date
                       ? 'border-chicken-red bg-chicken-red text-white'
@@ -436,7 +579,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
             </div>
             {showCalendar && (
               <div className="mt-2 animate-soft-enter">
-                <MonthCalendar value={date} onChange={(d) => { setDate(d); setShowCalendar(false) }} />
+                <MonthCalendar value={date} onChange={pickDate} />
               </div>
             )}
           </div>
@@ -519,30 +662,32 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
       </div>
       </div>
 
-      {/* === 底部黏性操作列：缺欄時收成一列「還差」pills（點捲到該欄），
-             填齊才展開確認鈕——避免手機上整塊蓋住日期/時段。
-             確認鈕帶出所選桌號（今天），存檔前就看得到會指派哪張桌 === */}
+      {/* === 底部操作列：確認鈕永遠在、永遠可按（一列高，手機也不會蓋住日期/時段）。
+             過去缺欄時整顆換成「還差」小標籤：選「今天」會自動帶時段、選別天時段清空 → 登記過幾天的訂位
+             每次都會看到確認鈕消失（2026-12 Barry 回報「找不到按鈕」）。缺欄時按下去＝提示並捲到該欄，不建立。
+             填齊後確認鈕帶出日期／時段／桌號，存檔前就看得到會指派哪張桌 === */}
       {/* md 以上（且不矮）表單區自己捲、這列本來就固定在下方 → fillpage:static（sticky 的 bottom 位移會把它往上推、蓋到表單）。
           手機：BottomNav 是 in-flow、在捲動區外，貼捲動區底 bottom-0 就好（舊的 bottom-20 會懸空 80px 蓋到備註框）。
           不支援 :has() 的瀏覽器（高度鏈接不起來、退回整頁捲）→ index.css 以 @supports not selector(:has(*))
           把 [data-add-confirm-bar] 改回 sticky，確認列仍黏在底部（#196 收尾）。 */}
-      <div data-add-confirm-bar className="sticky bottom-0 z-20 pt-2 fillpage:static fillpage:flex-shrink-0">
+      <div ref={confirmBarRef} data-add-confirm-bar className="sticky bottom-[var(--kb,0px)] z-20 pt-2 fillpage:static fillpage:flex-shrink-0">
         <div className="rounded-xl border border-chicken-brown/10 bg-white/95 p-2.5 shadow-lg backdrop-blur">
-          {valid ? (
-            <Button onClick={handleSubmit} disabled={busy} className="w-full min-h-[44px]">
-              {busy ? '建立中...' : `確認新增 · ${dayLabel(date)} ${timeSlot} · ${guests} 位${tableSuffix}`}
+          <div className="flex flex-wrap items-center gap-2">
+            {!valid && (
+              <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                <span className="font-bold text-chicken-brown/55">還差</span>
+                {missing.map(m => (
+                  <button key={m.key} type="button" onClick={() => scrollToField(m)}
+                    className="rounded-full bg-chicken-red/10 px-2.5 py-1 font-bold text-chicken-red hover:bg-chicken-red/20 min-h-[44px] min-w-[44px]">
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <Button onClick={handleSubmit} disabled={busy} className="flex-1 min-w-[112px] min-h-[44px]">
+              {busy ? '建立中...' : valid ? `確認新增 · ${dayLabel(date)} ${timeSlot} · ${guests} 位${tableSuffix}` : '確認新增'}
             </Button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="font-bold text-chicken-brown/55">還差</span>
-              {missing.map(m => (
-                <button key={m.key} type="button" onClick={() => scrollToField(m)}
-                  className="rounded-full bg-chicken-red/10 px-2.5 py-1 font-bold text-chicken-red hover:bg-chicken-red/20 min-h-[28px]">
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </div>

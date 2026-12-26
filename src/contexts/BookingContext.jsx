@@ -1,5 +1,5 @@
-import { HandoffProvider } from './HandoffContext'
 import { createContext, useContext, useEffect, useState, useCallback, useRef, useMemo } from 'react'
+import { PreferFloorContext } from './preferFloorContext'
 import * as bookingService from '../services/bookingService'
 import * as tableService from '../services/tableService'
 import * as settingsService from '../services/settingsService'
@@ -13,6 +13,7 @@ import * as groupReservationService from '../services/groupReservationService'
 import * as tg from '../services/telegramService'
 import * as cloudData from '../services/cloudDataService'
 import * as opsLogService from '../services/opsLogService'
+import * as localStore from '../services/localStore'
 import {
   computeOvertimeActions, computeDayRolloverActions,
   canRunSweeps, filterSweepActionsByPermission, deferUntilCloudPulled, isSweepSnapshotFresh,
@@ -21,6 +22,7 @@ import { statusFromPushResult, statusAfterPull, statusAfterError, statusAfterPus
 import { reconcileList, reconcileValue } from '../utils/stableState'
 import { todayStr } from '../utils/timeSlots'
 import { markCreatedHere } from '../utils/newBookingAlerts'
+import { withFriendlyErrors } from '../utils/seatErrorText'
 import { useAuth } from './AuthContext'
 import { useToast } from '../components/ui/Toast'
 import { formatBookingTables } from '../utils/bookingTables'
@@ -65,6 +67,8 @@ export function BookingProvider({ children }) {
   // 修復前的行為（同步基準線只在本分頁存活），且完全沒有畫面提示。用輪詢把這個模組層級旗標
   // 帶進畫面（見下方 effect），SettingsView 據此顯示明確警示，不再是只有 console.error。
   const [localPersistDegraded, setLocalPersistDegraded] = useState(false)
+  // 降級的真正原因（配額已滿＋已用量／私密模式），給警示列與 toast 顯示。
+  const [localPersistMessage, setLocalPersistMessage] = useState('')
   // 旗標「上一次輪詢看到的值」——只在 false→true 的瞬間主動跳 toast（見下方 effect 與
   // utils/syncStatus.shouldAlertPersistDegraded），避免每 4 秒轟炸。
   const localPersistDegradedRef = useRef(false)
@@ -271,6 +275,7 @@ export function BookingProvider({ children }) {
       setCloudStatus(s => statusAfterPushError(s, err.message, 'cloud-push-failed'))
       // 搶桌 409：回傳店員看得懂的文案（哪一桌、哪一組要重新帶位），並立刻拉雲端自癒。
       if (err?.tableStealConflict) { pullCloud(); return { ok: false, error: err.tableStealMessage || err.message, tableSteals: err.tableSteals } }
+      // 不套入座店員文案（seatErrorText）：flushCloudNow 是設定頁、佈局頁「儲存」在用，入座句子放在那裡會牛頭不對馬嘴。
       return { ok: false, error: err.message || 'cloud-push-failed' }
     }
   }, [refresh, pullCloud])
@@ -307,9 +312,10 @@ export function BookingProvider({ children }) {
     // 都會清桌，基於舊快照會把別台剛帶位的組清掉。放在寫節流戳記之前：被擋的這輪不吃掉 45 秒節流，
     // 下一次拉取成功後的那一輪照常跑。回傳 false 讓開機 fallback 知道這次沒跑。
     if (!isSweepSnapshotFresh({ usingFirebase: usingFirebaseRef.current, lastPullOkAt: lastPullOkAtRef.current, now: nowMs })) return false
-    const last = Number(localStorage.getItem('chicken_ops_sweep_at') || 0)
+    // 掃除時間戳走 localStore：配額滿時改存記憶體，不可讓 setItem 丟錯中斷超時釋桌／換日掃除。
+    const last = Number(localStore.getItem('chicken_ops_sweep_at') || 0)
     if (!opts.force && nowMs - last < 45000) return // 跨分頁節流
-    localStorage.setItem('chicken_ops_sweep_at', String(nowMs))
+    localStore.setItem('chicken_ops_sweep_at', String(nowMs))
 
     const settings = settingsService.getSettings()
     const today = todayStr()
@@ -322,7 +328,7 @@ export function BookingProvider({ children }) {
     let doneCount = 0
 
     // 換日掃除：每裝置每日一次（跨午夜開著的分頁也會在 interval 中觸發）
-    if (settings.dayRolloverEnabled !== false && localStorage.getItem('chicken_ops_day_sweep_v1') !== today) {
+    if (settings.dayRolloverEnabled !== false && localStore.getItem('chicken_ops_day_sweep_v1') !== today) {
       // complete-group 會寫 groupReservations（需 group.update）、leave-waitlist-auto 會寫
       // waitlist（需 waitlist.update）：濾掉無權的，其餘照常。
       const wanted = computeDayRolloverActions({ ...state, settings, today })
@@ -332,7 +338,7 @@ export function BookingProvider({ children }) {
       // 只有「這台把該做的都做完了」才記今日已掃。若因權限濾掉了東西就不記，
       // 留給之後在這台登入、且有權限的帳號補做——與 PlanningView 的 PURGE_FLAG 同一套語義。
       // 因尚未拉雲而延後的 action 同理：不記，拉雲成功後下一輪（≤60 秒）補做。
-      if (allowed.length === wanted.length) localStorage.setItem('chicken_ops_day_sweep_v1', today)
+      if (allowed.length === wanted.length) localStore.setItem('chicken_ops_day_sweep_v1', today)
       if (done.length) {
         done.forEach(a => opsLogService.append({ kind: 'day-rollover', ...a, message: sweepActionMsg(a) }))
         doneCount += done.length
@@ -468,16 +474,16 @@ export function BookingProvider({ children }) {
   // 模式，見上面 syncCloudSoon 的推送失敗提示），不論店主目前在哪個分頁都看得到；
   // SettingsView 的靜態列保留，當作「之後想確認還在不在」的可查詢入口，兩者互補。
   useEffect(() => {
-    if (!isStaff) { setLocalPersistDegraded(false); localPersistDegradedRef.current = false; return }
+    if (!isStaff) { setLocalPersistDegraded(false); setLocalPersistMessage(''); localPersistDegradedRef.current = false; return }
     const check = () => {
       const degraded = cloudData.isSyncPersistDegraded()
+      const message = degraded ? localStore.describeLocalPersistIssue(cloudData.getLocalPersistIssue?.() || { cause: 'unknown' }) : ''
       if (shouldAlertPersistDegraded(localPersistDegradedRef.current, degraded)) {
-        toastRef.current?.error?.(
-          '本機儲存空間不足或瀏覽器在無痕模式——你排的桌位可能在重新整理後消失，請聯絡技術支援'
-        )
+        toastRef.current?.error?.(message || '本機儲存寫入失敗，資料可能在重新整理後遺失，請聯絡技術支援')
       }
       localPersistDegradedRef.current = degraded
       setLocalPersistDegraded(degraded)
+      setLocalPersistMessage(message)
     }
     check()
     const id = window.setInterval(check, 4000)
@@ -628,6 +634,23 @@ export function BookingProvider({ children }) {
     if (r?.ok) { refresh(); syncCloudSoon() }
     return r
   }
+  // 用餐中改回待到（按錯「到了」、8 秒復原已過）與它自己的復原，見 seatingService.revertArrival
+  const revertArrival = (bookingId) => {
+    const r = seatingService.revertArrival(bookingId)
+    if (r?.ok) { refresh(); syncCloudSoon() }
+    return r
+  }
+  const undoRevertArrival = (snapshot) => {
+    const r = seatingService.undoRevertArrival(snapshot)
+    if (r?.ok) { refresh(); syncCloudSoon() }
+    return r
+  }
+  // 恢復已取消的訂位：改回待到、未配桌（見 seatingService.restoreCancelledBooking）
+  const restoreCancelledBooking = (bookingId) => {
+    const r = seatingService.restoreCancelledBooking(bookingId)
+    if (r?.ok) { refresh(); syncCloudSoon() }
+    return r
+  }
   // 「一鍵釋出」復原：把整組桌（含併桌的額外桌）重新入座
   const reseatBookingTables = (bookingId) => {
     const r = seatingService.reseatBookingTables(bookingId)
@@ -657,11 +680,14 @@ export function BookingProvider({ children }) {
     const before = bookingService.getById(bookingId)
     const tbl = before?.assignedTableId ? tableService.getByNumber(before.assignedTableId) : null
     const min = minutesSeated(tbl)
+    // 一鍵釋出復原快照：與離席同一支（checkoutSnapshot）——釋出會清掉 currentBookingId／seatedAt，只能動手前拍；
+    // 復原走 undoCheckoutBooking（桌仍是空桌才倒回用餐中，被下一組用了就安全失敗）
+    const undo = seatingService.checkoutSnapshot(bookingId)
     const r = seatingService.finalizeBooking(bookingId)
     refresh()
     syncCloudSoon()
     if (r.ok && before) safeNotify(() => tg.notifyBookingCompleted(before, min))
-    return r
+    return r.ok ? { ...r, undo } : r
   }
   const clearTable = (number) => { seatingService.clearTable(number); refresh(); syncCloudSoon() }
   const releaseCheckedOutTables = (bookingId) => { const r = seatingService.releaseCheckedOutTables(bookingId); if (r?.released?.length) { refresh(); syncCloudSoon() } return r }
@@ -952,15 +978,25 @@ export function BookingProvider({ children }) {
 
   // 團體梯次入座流程（含通知略過：團體現場操作頻繁，暫不發 TG）
   const seatGroupBatch = (groupId, batchId) => { const r = seatingService.seatGroupBatch(groupId, batchId); refresh(); syncCloudSoon(); return r }
+  // 整梯入座的 8 秒復原（B1）：只倒仍是本梯用餐中的桌，任一張變了整梯不動（見 seatingService.undoSeatGroupBatch）
+  const undoSeatGroupBatch = (snapshot) => { const r = seatingService.undoSeatGroupBatch(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const checkoutGroupBatch = (groupId, batchId) => { const r = seatingService.checkoutGroupBatch(groupId, batchId); refresh(); syncCloudSoon(); return r }
   const releaseGroupBatch = (groupId, batchId) => { const r = seatingService.releaseGroupBatch(groupId, batchId); refresh(); syncCloudSoon(); return r }
+  // 整梯清桌釋出的復原：只倒仍是空桌的那幾張，連同落下的 releasedAt／結團一併倒回（見 seatingService.undoReleaseGroupBatch）
+  const undoReleaseGroupBatch = (snapshot) => { const r = seatingService.undoReleaseGroupBatch(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const seatNextBatchOnTable = (tableNumber, groupId, batchId) => { const r = seatingService.seatNextBatchOnTable(tableNumber, groupId, batchId); refresh(); syncCloudSoon(); return r }
+  // 「清桌＋接下一梯」的復原：桌仍是本梯用餐中才倒回待清（見 seatingService.undoSeatNextBatchOnTable）
+  const undoSeatNextBatchOnTable = (snapshot) => { const r = seatingService.undoSeatNextBatchOnTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   // 團體單桌操作（2026-11 尖峰：團體一桌先吃完不必整梯處理）：這桌離席／逐桌清桌（含收斂）／換桌／加桌，以及兩種復原
   const checkoutGroupTable = (tableNumber) => { const r = seatingService.checkoutGroupTable(tableNumber); refresh(); syncCloudSoon(); return r }
   const undoGroupCheckout = (snapshot) => { const r = seatingService.undoGroupCheckout(snapshot); refresh(); syncCloudSoon(); return r }
   const clearGroupTable = (tableNumber) => { const r = seatingService.clearGroupTable(tableNumber); refresh(); syncCloudSoon(); return r }
   const undoClearGroupTable = (snapshot) => { const r = seatingService.undoClearGroupTable(snapshot); refresh(); syncCloudSoon(); return r }
   const moveGroupTable = (fromTable, toTable, expected) => { const r = seatingService.moveGroupTable(fromTable, toTable, expected); refresh(); syncCloudSoon(); return r }
+  const undoMoveGroupTable = (snapshot) => { const r = seatingService.undoMoveGroupTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
+  const groupBatchSeatUndoable = (groupId, batchId, swap) => seatingService.canUndoSeatGroupBatch(groupId, batchId, swap)
+  const undoAddGroupBatchTable = (groupId, batchId, tableNumber) => { const r = seatingService.undoAddGroupBatchTable(groupId, batchId, tableNumber); if (r?.ok) { refresh(); syncCloudSoon() } return r }
+  const undoReseatGroupBatchTable = (snapshot) => { const r = seatingService.undoReseatGroupBatchTable(snapshot); if (r?.ok) { refresh(); syncCloudSoon() } return r }
   const addGroupBatchTable = (groupId, batchId, tableNumber) => { const r = seatingService.addGroupBatchTable(groupId, batchId, tableNumber); refresh(); syncCloudSoon(); return r }
   const finalizeGroup = (groupId) => { const r = seatingService.finalizeGroup(groupId); refresh(); syncCloudSoon(); return r }
   const reseatGroupBatchTable = (groupId, batchId, fromTable, toTable) => { const r = seatingService.reseatGroupBatchTable(groupId, batchId, fromTable, toTable); refresh(); syncCloudSoon(); return r }
@@ -1000,7 +1036,7 @@ export function BookingProvider({ children }) {
   //   動作函式在每次 render 都會重建，但被記住的是「上次 deps 變動時」那一批——它們的
   //   閉包只讀 settings / usingFirebase（都在 deps 內）、其餘走 ref 或 service，因此不會過期。
   const value = useMemo(() => ({
-    bookings, tables, waitlist, customers, settings, cloudStatus, localPersistDegraded, hydrated,
+    bookings, tables, waitlist, customers, settings, cloudStatus, localPersistDegraded, localPersistMessage, hydrated,
     agencies, guides, groupReservations,
     refresh, pullCloud, migrateLocalToCloud,
     addBooking, updateBooking, cycleStatus, setStatus, markBookingNoshow, undoMarkBookingNoshow,
@@ -1011,7 +1047,14 @@ export function BookingProvider({ children }) {
     fixtures: settings.floorPlan?.fixtures,
     zones: settings.floorPlan?.zones || [],
     backgroundImages: settings.floorPlan?.backgroundImages,
-    assignBookingToTable, assignBookingTablesMulti, seatBooking, seatBookingAllTables, undoSeatPreassigned, assignAndSeatBooking, undoSeatBooking, reseatBookingTables, checkoutBooking, undoCheckoutBooking, finalizeBooking, clearTable, releaseCheckedOutTables, undoClearTable, cancelBooking, undoCancelBooking, walkInSeat, walkInSeatMulti, undoWalkInSeat, moveTable, replacePendingBookingTables, replaceSeatedBookingTables, undoSeatedMove, findSuitableTables, suggestTable, suggestTableCombo, findReserveCandidates, preassignableTables,
+    // 入座／換桌／復原類動作：失敗時 error 換成店員看得懂的句子（原文在 rawError；ok／code 不動），見 utils/seatErrorText。
+    // 2026-11 B 包留尾：團體梯次系列、清桌、離席後釋出也一起轉（同一個失敗句不該因入口不同而一個友善、一個原文）。
+    ...withFriendlyErrors({ assignBookingToTable, assignBookingTablesMulti, seatBooking, seatBookingAllTables, undoSeatPreassigned, assignAndSeatBooking, undoSeatBooking, revertArrival, undoRevertArrival, restoreCancelledBooking, reseatBookingTables, checkoutBooking, undoCheckoutBooking, finalizeBooking, undoClearTable, cancelBooking, undoCancelBooking, walkInSeat, walkInSeatMulti, undoWalkInSeat, moveTable, replacePendingBookingTables, replaceSeatedBookingTables, undoSeatedMove,
+      clearTable, releaseCheckedOutTables,
+      seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, releaseGroupBatch, undoReleaseGroupBatch, seatNextBatchOnTable, undoSeatNextBatchOnTable, finalizeGroup, cancelGroup, reseatGroupBatchTable,
+      checkoutGroupTable, undoGroupCheckout, clearGroupTable, undoClearGroupTable, moveGroupTable, addGroupBatchTable, undoAddGroupBatchTable, undoReseatGroupBatchTable, undoMoveGroupTable }),
+    groupBatchSeatUndoable,
+    findSuitableTables, suggestTable, suggestTableCombo, findReserveCandidates, preassignableTables,
     completeWithoutSeating, undoCompleteWithoutSeating,
     preassignBookingTable, preassignBookingTables, clearBookingPreassign,
     releaseOverriddenAssignment, restoreOverriddenAssignment, undoAssignBooking,
@@ -1020,16 +1063,30 @@ export function BookingProvider({ children }) {
     addAgency, updateAgency, archiveAgency, addGuide, updateGuide, archiveGuide,
     addGroupReservation, updateGroupReservation, setGroupStatus, removeGroupReservation, reserveGroupTables,
     createAndReserveGroup, purgeBlankGroups,
-    seatGroupBatch, checkoutGroupBatch, releaseGroupBatch, seatNextBatchOnTable, finalizeGroup, cancelGroup, reseatGroupBatchTable,
-    checkoutGroupTable, undoGroupCheckout, clearGroupTable, undoClearGroupTable, moveGroupTable, addGroupBatchTable,
     updateSettings, flushCloudNow, discardRejectedChanges,
   }), [
-    bookings, tables, waitlist, customers, settings, cloudStatus, localPersistDegraded, hydrated, pendingWaitlistCommands, waitlistOwner,
+    bookings, tables, waitlist, customers, settings, cloudStatus, localPersistDegraded, localPersistMessage, hydrated, pendingWaitlistCommands, waitlistOwner,
     agencies, guides, groupReservations, usingFirebase,
     refresh, pullCloud, syncCloudSoon, flushCloudNow, discardRejectedChanges,
   ])
 
-  return <BookingContext.Provider value={value}><HandoffProvider>{children}</HandoffProvider></BookingContext.Provider>
+  return <BookingContext.Provider value={value}>{children}</BookingContext.Provider>
 }
 
-export const useBooking = () => useContext(BookingContext)
+// 子樹有 PreferFloorContext（現場頁）→ 建議桌帶上目前樓層（preferFloor）；其他動作與資料原樣透傳。
+// suggestTable 不帶 opts（null）時維持原義（不看時段衝突、不帶偏好）；呼叫端自己給 preferFloor 時以呼叫端為準。
+function withPreferFloor(ctx, floor) {
+  if (!ctx || !floor) return ctx
+  return {
+    ...ctx,
+    suggestTable: (partySize, opts) => ctx.suggestTable(partySize, opts ? { preferFloor: floor, ...opts } : opts),
+    suggestTableCombo: (partySize, opts) => ctx.suggestTableCombo(partySize, { preferFloor: floor, ...(opts || {}) }),
+  }
+}
+
+export const useBooking = () => {
+  const ctx = useContext(BookingContext)
+  const preferFloor = useContext(PreferFloorContext)
+  return useMemo(() => withPreferFloor(ctx, preferFloor), [ctx, preferFloor])
+}
+

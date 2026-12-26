@@ -49,7 +49,9 @@ export const isArrivedFilter = (f) => f.arrivedOnly && !f.hideCompleted && isAll
 export const toggleArrivedFilter = (f) => (isArrivedFilter(f) ? defaultTodayFilter() : ARRIVED_FILTER())
 
 export function filterTodayBookings(bookings, today, filter, query = '') {
-  let list = (bookings || []).filter(b => b.date === today && b.status !== 'cancelled')
+  // 已取消的平常不列；有輸入搜尋字才一起找（卡片上標「已取消」、可按「恢復訂位」）
+  const searching = !!(query || '').trim()
+  let list = (bookings || []).filter(b => b.date === today && (b.status !== 'cancelled' || searching))
   if (filter.hideCompleted) list = list.filter(b => b.status !== 'completed')
   if (filter.arrivedOnly) list = list.filter(b => b.status === 'arrived' || b.status === 'completed')
   if (!isAllSources(filter.sources)) list = list.filter(b => filter.sources.has(b.source))

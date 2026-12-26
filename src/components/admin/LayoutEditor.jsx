@@ -8,6 +8,7 @@ import {
 } from '../../data/tables'
 import Icon from '../ui/Icon'
 import SegmentedControl from '../ui/SegmentedControl'
+import { compressAndUpload } from '../../services/assetService'
 import {
   Check, AlignStartVertical, AlignCenterVertical, AlignEndVertical, AlignStartHorizontal, AlignCenterHorizontal,
   AlignEndHorizontal, AlignHorizontalDistributeCenter, AlignVerticalDistributeCenter,
@@ -69,30 +70,6 @@ function aabb(t, x = t.x, y = t.y) {
   const hy = (t.w / 2) * s + (t.h / 2) * c
   const cx = x + t.w / 2, cy = y + t.h / 2
   return { left: cx - hx, right: cx + hx, top: cy - hy, bottom: cy + hy, cx, cy }
-}
-
-// 上傳圖縮圖成 data URL（避免撐爆 settings 文件 / Firestore 1MB）。
-function downscaleImage(file, maxDim = 1280, quality = 0.6) {
-  return new Promise((resolve, reject) => {
-    const reader = new FileReader()
-    reader.onload = () => {
-      const img = new Image()
-      img.onload = () => {
-        let w = img.width, h = img.height
-        const scale = Math.min(1, maxDim / Math.max(w, h))
-        w = Math.round(w * scale); h = Math.round(h * scale)
-        const canvas = document.createElement('canvas')
-        canvas.width = w; canvas.height = h
-        const ctx = canvas.getContext('2d')
-        ctx.drawImage(img, 0, 0, w, h)
-        resolve(canvas.toDataURL('image/jpeg', quality))
-      }
-      img.onerror = reject
-      img.src = reader.result
-    }
-    reader.onerror = reject
-    reader.readAsDataURL(file)
-  })
 }
 
 const genId = (prefix) => `${prefix}-${Date.now().toString(36)}${Math.floor(Math.random() * 1000)}`
@@ -476,15 +453,23 @@ export default function LayoutEditor({ open, onClose }) {
   }
 
   // === 底圖 ===
+  // 底圖壓縮後上傳雲端，settings.floorPlan 只存網址（不再塞 base64 進設定）；失敗只提示、不換底圖。
+  const [bgUploading, setBgUploading] = useState(false)
   const onBgUpload = async (e) => {
     const file = e.target.files?.[0]; if (!file) return
-    try {
-      const url = await downscaleImage(file)
-      if (url.length > 480000) toast.info('底圖較大已壓縮；若同步異常請換解析度較低的圖')
-      setLocalBg(bg => ({ ...bg, [floor]: { url, opacity: 0.4, x: 0, y: 0, w: FLOOR_VIEWBOX.width, h: FLOOR_VIEWBOX.height } }))
-      setIsDirty(true)
-    } catch { toast.error('讀取圖片失敗') }
+    const targetFloor = floor
     e.target.value = ''
+    setBgUploading(true)
+    try {
+      const { url } = await compressAndUpload(file, 'floorplan')
+      setLocalBg(bg => ({ ...bg, [targetFloor]: { url, opacity: 0.4, x: 0, y: 0, w: FLOOR_VIEWBOX.width, h: FLOOR_VIEWBOX.height } }))
+      setIsDirty(true)
+      toast.success('底圖已上傳，按「儲存」後生效')
+    } catch (err) {
+      toast.error(err?.message || '底圖上傳失敗')
+    } finally {
+      setBgUploading(false)
+    }
   }
   const setBgOpacity = (v) => { setLocalBg(bg => bg[floor] ? { ...bg, [floor]: { ...bg[floor], opacity: Number(v) } } : bg); setIsDirty(true) }
   const clearBg = () => { setLocalBg(bg => ({ ...bg, [floor]: null })); setIsDirty(true) }
@@ -969,8 +954,8 @@ export default function LayoutEditor({ open, onClose }) {
                     </>
                   ) : (
                     <label className="block w-full py-2 rounded-lg text-xs font-bold text-center bg-chicken-brown/5 hover:bg-chicken-brown/10 text-chicken-brown cursor-pointer">
-                      上傳平面圖／照片
-                      <input type="file" accept="image/*" onChange={onBgUpload} className="hidden" />
+                      {bgUploading ? '上傳中…' : '上傳平面圖／照片'}
+                      <input type="file" accept="image/*" onChange={onBgUpload} disabled={bgUploading} className="hidden" />
                     </label>
                   )}
                   <p className="text-[10px] text-chicken-brown/40">上傳後拖桌照著描；底圖只在此編輯器顯示，不影響現場/規劃圖。</p>

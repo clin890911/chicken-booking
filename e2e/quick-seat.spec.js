@@ -1,4 +1,5 @@
 import { test, expect } from '@playwright/test'
+import { pickDefaultWalkinGuests } from './helpers/opsWalkin'
 
 // 現場「帶位」主線（v3：順序不拘 + 滑動帶位）：
 // 同仁登入 → 現場分頁（左欄預設「帶位」籤）→ 點桌況圖上的空桌（選進面板）+ 選人數
@@ -27,6 +28,7 @@ async function loginToOps(page) {
   await page.getByRole('button', { name: /模擬登入/ }).click()
   await expect(page).toHaveURL(/\/admin/)
   await page.locator('aside').getByRole('button', { name: '現場' }).click()
+  await pickDefaultWalkinGuests(page) // 載入時人數未選（C 包驗收 F7）→ 補點 2 位還原既有前提
 }
 
 // 拿到一個「可入座」的桌號：從帶位面板的建議文字讀（選好人數後會出現「建議 N」）
@@ -50,7 +52,7 @@ test('現場：點桌 → 選人數 → 滑動帶位 → 入座成功', async ({
   await loginToOps(page)
 
   // 左欄預設就是「帶位」籤，未選桌時提示點桌況圖
-  await expect(page.getByRole('button', { name: /還差桌位/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /請先選桌/ })).toBeVisible()
 
   // 先選人數 → 面板給出建議桌
   await page.getByRole('button', { name: '4 位', exact: true }).click()
@@ -62,10 +64,10 @@ test('現場：點桌 → 選人數 → 滑動帶位 → 入座成功', async ({
 
   // 桌與人數到齊 → 滑桿解鎖並可滑動入座
   await slideToSeat(page)
-  await expect(page.getByText(new RegExp(`入座 ${tableNo}\\s*·\\s*可帶下一組`))).toBeVisible()
+  await expect(page.getByText(new RegExp(`→ ${tableNo} 已入座`))).toBeVisible()
 
-  // 入座後面板清空，可以直接帶下一組
-  await expect(page.getByRole('button', { name: /還差桌位/ })).toBeVisible()
+  // 入座後面板清空，可以直接帶下一組；人數回到「未選」（C 包 #14），確認鈕先講人數
+  await expect(page.getByRole('button', { name: '先選人數' })).toBeVisible()
 })
 
 test('現場：先點桌再選人數（反序）也能帶位，且滑桿未湊齊時鎖住', async ({ page }) => {
@@ -87,7 +89,7 @@ test('現場：先點桌再選人數（反序）也能帶位，且滑桿未湊�
   await expect(page.getByTestId('walkin-seat')).not.toBeDisabled()
 
   await slideToSeat(page)
-  await expect(page.getByText(new RegExp(`入座 ${tableNo}\\s*·\\s*可帶下一組`))).toBeVisible()
+  await expect(page.getByText(new RegExp(`→ ${tableNo} 已入座`))).toBeVisible()
 })
 
 test('現場：稱謂＋姓氏快選組成姓名，全程不用鍵盤', async ({ page }) => {
@@ -104,7 +106,7 @@ test('現場：稱謂＋姓氏快選組成姓名，全程不用鍵盤', async ({
   await slideToSeat(page)
 
   // 入座成功且姓名記成「陳先生」
-  await expect(page.getByText(/陳先生（2 位）入座/)).toBeVisible()
+  await expect(page.getByText(/✓ 陳先生 2 位 →/)).toBeVisible()
 })
 
 // 迴歸：iPad 觸控可能在同一個 React batch 內送出兩次 click（touch → 合成 click）。
@@ -120,7 +122,7 @@ test('現場：連點同一張桌不會重複加入（席數不可加倍）', as
   // 關鍵是任何一刻都不該出現「兩張同號卡」（那代表同一張桌被重複加入、席數加倍）。
   await seat.dblclick()
   await expect(page.getByRole('button', { name: `移除桌 ${tableNo}` })).toHaveCount(0)
-  await expect(page.getByRole('button', { name: /還差桌位/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /請先選桌/ })).toBeVisible()
 
   // 單擊：剛好一張，不多不少
   await seat.click()
@@ -141,7 +143,7 @@ test('現場：選桌不會直接入座，Space 確認後才入座', async ({ pa
   await expect(confirm).toHaveText(new RegExp(`確認入座.*2 位.*${tableNo}`))
   await confirm.focus()
   await confirm.press('Space')
-  await expect(page.getByText(new RegExp(`入座 ${tableNo}.*可帶下一組`))).toBeVisible()
+  await expect(page.getByText(new RegExp(`→ ${tableNo} 已入座`))).toBeVisible()
 })
 
 // M6 沿用上一組：連續同型客人（一直來 4 位）不必每組重選人數。
@@ -155,7 +157,7 @@ test('現場：帶完一組後可「沿用上一組」快速帶下一組', async
   await page.getByPlaceholder('例：靠窗、慶生、過敏').fill('靠窗')
   await page.locator(`svg g:has(:text-is("${t1}"))`).first().click()
   await slideToSeat(page)
-  await expect(page.getByText(new RegExp(`入座 ${t1}\\s*·\\s*可帶下一組`))).toBeVisible()
+  await expect(page.getByText(new RegExp(`→ ${t1} 已入座`))).toBeVisible()
 
   // 面板已重置成預設 2 位 → 出現「沿用上一組（4 位 · 靠窗）」
   const reuse = page.getByRole('button', { name: /沿用上一組/ })
@@ -204,7 +206,7 @@ test('現場：「沿用上一組」不可把上一組的過敏註記帶給下�
   const t1 = await readSuggestedTable(page)
   await page.locator(`svg g:has(:text-is("${t1}"))`).first().click()
   await slideToSeat(page)
-  await expect(page.getByText(new RegExp(`入座 ${t1}`))).toBeVisible()
+  await expect(page.getByText(new RegExp(`→ ${t1} 已入座`))).toBeVisible()
 
   // 沿用按鈕只能帶「靠窗」，絕不能出現「花生」
   const reuse = page.getByRole('button', { name: /沿用上一組/ })

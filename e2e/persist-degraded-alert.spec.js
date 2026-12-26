@@ -1,5 +1,7 @@
 import { test, expect } from '@playwright/test'
+import { pickDefaultWalkinGuests } from './helpers/opsWalkin'
 import { FIREBASE_STUB } from './helpers/firebaseStub.js'
+import { describeLocalPersistIssue } from '../src/services/localStore.js'
 
 // 「同步基準線落不了地」的主動警示（PR #109 後半段）。
 //
@@ -20,12 +22,22 @@ import { FIREBASE_STUB } from './helpers/firebaseStub.js'
 // adminPullData 根本不會發出、這條警示永遠等不到。所以這裡改用 FIREBASE_STUB 換掉 firebase.js
 // （固定測試 token、AuthContext／BookingContext 照真的跑），直接以已登入員工進後台。
 
-const TOAST_TEXT = /你排的桌位可能在重新整理後消失/
-const SETTINGS_BANNER = /佈局變更可能在重新整理後遺失/
+// 文案直接取自程式（toast 與設定頁警示列共用 describeLocalPersistIssue），不在這裡另抄一份：
+// PR #222 改寫文案時，這支測試還在找舊句子，三項全紅卻不是警示壞掉。這裡要守的是「有沒有跳出來」，
+// 原因與已用量的用字由 tests/services/localStorageQuota.test.js 守（冒號後的說明句沒有測試逐字守）。
+// 開頭那段會插入「已用約 N KB」（執行期才知道），只比對冒號後固定的那段。
+const QUOTA_MESSAGE = describeLocalPersistIssue({ cause: 'quota' })
+const ALERT_TEXT = QUOTA_MESSAGE.slice(QUOTA_MESSAGE.indexOf('：') + 1)
 const SYNC_STATE_KEY = 'chicken_sync_state_v1'
 const POLL_MS = 4000 // BookingContext 旗標輪詢間隔
 
+// toast 與警示列同文案，定位時一定要限定容器，兩條線才能各自紅各自的。
+const alertToast = page => page.getByTestId('toast-container').getByText(ALERT_TEXT)
+
 test.beforeEach(async ({ page }) => {
+  // 比對字串若被改成空的，「找得到」就恆真——先擋掉。
+  expect(ALERT_TEXT).toContain('重新整理')
+
   await page.route('**/src/services/firebase.js*', route =>
     route.fulfill({ contentType: 'application/javascript', body: FIREBASE_STUB }))
 
@@ -64,13 +76,13 @@ test.beforeEach(async ({ page }) => {
   // 「到底跳了幾次」的精準計數器。單靠 DOM 輪詢查不準：error toast 只存活 6 秒，
   // 兩次輪詢之間跳出又消失就漏抓了。改用 MutationObserver 記錄每一個「被插進 DOM 且
   // 含有那句話」的節點，重複轟炸一定會被記到。
-  await page.addInitScript(() => {
+  await page.addInitScript((NEEDLE) => {
     window.__persistToastSeen = 0
-    const NEEDLE = '你排的桌位可能在重新整理後消失'
     const counted = new WeakSet()
     const scan = (node) => {
       if (!node || node.nodeType !== 1) return
       if (!(node.textContent || '').includes(NEEDLE)) return
+      if (!node.closest('[data-testid="toast-container"]')) return
       // 已計數節點的子孫不重複計（React 若分兩次插入外框與內文才不會算成兩則）
       for (let p = node.parentElement; p; p = p.parentElement) if (counted.has(p)) return
       counted.add(node)
@@ -79,7 +91,7 @@ test.beforeEach(async ({ page }) => {
     new MutationObserver(records => {
       records.forEach(r => r.addedNodes.forEach(scan))
     }).observe(document, { childList: true, subtree: true })
-  })
+  }, ALERT_TEXT)
 })
 
 // 登入後**停在現場頁**：這條警示的整個存在理由就是「店主日常都在現場帶位，
@@ -87,17 +99,18 @@ test.beforeEach(async ({ page }) => {
 async function loginToOnsite(page) {
   await page.goto('/admin')
   await page.locator('aside').getByRole('button', { name: '現場' }).click()
-  await expect(page.getByRole('button', { name: /還差桌位/ })).toBeVisible()
+  await pickDefaultWalkinGuests(page) // 載入時人數未選（C 包驗收 F7）→ 補點 2 位，確認鈕才是「請先選桌」
+  await expect(page.getByRole('button', { name: /請先選桌/ })).toBeVisible()
 }
 
 test('同步基準線寫不進 localStorage 時，現場頁會主動跳 toast 警示', async ({ page }) => {
   await loginToOnsite(page)
 
   // 旗標翻起來要等一次輪詢（≤4 秒），放寬到 15 秒吸收登入與首拉的抖動。
-  await expect(page.getByText(TOAST_TEXT)).toBeVisible({ timeout: 15_000 })
+  await expect(alertToast(page)).toBeVisible({ timeout: 15_000 })
 
   // 人在現場頁時就看得到——不必先切到設定頁才會知道出事。
-  await expect(page.getByRole('button', { name: /還差桌位/ })).toBeVisible()
+  await expect(page.getByRole('button', { name: /請先選桌/ })).toBeVisible()
 
   // 確認真的是那把 key 被擋、其餘 localStorage 照常運作（否則測到的是「整個 app 存不了東西」）
   const state = await page.evaluate(k => localStorage.getItem(k), SYNC_STATE_KEY)
@@ -110,17 +123,17 @@ test('持續故障不會重複轟炸：整段期間只跳一次', async ({ page 
   test.setTimeout(90_000)
 
   await loginToOnsite(page)
-  await expect(page.getByText(TOAST_TEXT)).toBeVisible({ timeout: 15_000 })
+  await expect(alertToast(page)).toBeVisible({ timeout: 15_000 })
   expect(await page.evaluate(() => window.__persistToastSeen)).toBe(1)
 
   // 故障沒有排除（每 5 秒的拉取都會再踩一次 persistSyncState），旗標持續是 true。
   // 若哪天有人把 shouldAlertPersistDegraded 的守門拿掉、或改成「只要 degraded 就跳」，
   // 這裡就會累積成好幾則——那正是每 4 秒洗版一次的疲勞轟炸。
-  await expect(page.getByText(TOAST_TEXT)).toHaveCount(0, { timeout: 15_000 }) // 6 秒後自動關閉
+  await expect(alertToast(page)).toHaveCount(0, { timeout: 15_000 }) // 6 秒後自動關閉
   await page.waitForTimeout(POLL_MS * 3)
 
   expect(await page.evaluate(() => window.__persistToastSeen)).toBe(1)
-  await expect(page.getByText(TOAST_TEXT)).toHaveCount(0)
+  await expect(alertToast(page)).toHaveCount(0)
 })
 
 // 刻意不等 toast：靜態警示列與 toast 是兩條獨立的線（同一個 state，不同的呈現），
@@ -129,5 +142,5 @@ test('設定頁的靜態警示列同時也在（事後想確認還在不在的�
   await loginToOnsite(page)
 
   await page.locator('aside').getByRole('button', { name: '設定' }).click()
-  await expect(page.getByText(SETTINGS_BANNER)).toBeVisible({ timeout: 15_000 })
+  await expect(page.getByTestId('local-persist-banner').filter({ hasText: ALERT_TEXT })).toBeVisible({ timeout: 15_000 })
 })

@@ -7,8 +7,9 @@ import { act } from 'react-dom/test-utils'
 import * as seating from '../../src/services/seatingService'
 import * as tableService from '../../src/services/tableService'
 import * as bookingService from '../../src/services/bookingService'
+import * as groupService from '../../src/services/groupReservationService'
 import { computeOvertimeActions } from '../../src/utils/opsSweep'
-import { toastMovedWithUndo, toastCheckoutWithUndo, clearTablesWithUndo, undoLabel } from '../../src/utils/tableUndo'
+import { toastMovedWithUndo, toastCheckoutWithUndo, toastFinalizeWithUndo, toastGroupReleasedWithUndo, toastNextBatchWithUndo, clearTablesWithUndo, undoLabel } from '../../src/utils/tableUndo'
 import { cancelWithUndo } from '../../src/utils/bookingActions'
 import { ToastProvider, useToast } from '../../src/components/ui/Toast'
 
@@ -39,12 +40,52 @@ beforeEach(() => {
 afterEach(() => { vi.useRealTimers() })
 
 describe('D1 換桌 → 復原換桌', () => {
-  const move = (b, to, toast) => {
+  // 換桌發生在入座 10 分鐘後（B6：滿 5 分鐘＝客人用過原桌 → 原桌待清；未滿 5 分鐘的「點錯修正」見下方 B6 兩條）
+  const move = (b, to, toast, { afterMin = 10 } = {}) => {
     const undo = seating.seatedMoveSnapshot(b.id)
-    const r = seating.replaceSeatedBookingTables(b.id, [to], { now: NOW })
+    const r = seating.replaceSeatedBookingTables(b.id, [to], { now: new Date(NOW.getTime() + afterMin * 60000) })
     expect(r.ok).toBe(true)
-    toastMovedWithUndo({ ...r, undo }, { message: `${b.name} 已改桌至 ${to}`, name: b.name, toTables: [to], undoSeatedMove: seating.undoSeatedMove, toast })
+    toastMovedWithUndo({ ...r, undo }, { name: b.name, guests: b.guests, toTables: [to], undoSeatedMove: seating.undoSeatedMove, toast })
+    return r
   }
+
+  // 2026-11-27：換桌提示統一「✓ 名 N 位 改到 103」，原桌回空桌／轉待清改在換桌面板確認前講（ModeBanner.moveSourceNote）
+  it('B6 入座 2 分鐘就改桌（點錯修正）：原桌直接回空桌、不變待清；toast「✓ 王先生 2 位 改到 108」；復原搬回 101', () => {
+    const b = seated()
+    const seatedAt = T('101').seatedAt
+    const toast = makeToast()
+    const r = move(b, '108', toast, { afterMin: 2 })
+    expect(r.freedTables).toEqual(['101'])
+    expect(T('101')).toMatchObject({ status: 'vacant', currentBookingId: null, currentRef: null, seatedAt: null })
+    const [msg, action, opts] = lastAction(toast)
+    expect(msg).toBe('✓ 王先生 2 位 改到 108')
+    expect(opts).toEqual({ duration: 8000, placement: 'seat' })
+    action.onClick()
+    expect(T('101')).toMatchObject({ status: 'dining', currentBookingId: b.id, seatedAt })
+    expect(T('108')).toMatchObject({ status: 'vacant', currentBookingId: null })
+    expect(bookingService.getById(b.id).assignedTableId).toBe('101')
+  })
+
+  it('B6 入座 10 分鐘才改桌：原桌照舊待清；toast 不提回空桌', () => {
+    const b = seated()
+    const toast = makeToast()
+    const r = move(b, '108', toast, { afterMin: 10 })
+    expect(r.freedTables).toEqual([])
+    expect(r.cleaningTables).toEqual(['101'])
+    expect(T('101').status).toBe('cleaning')
+    expect(lastAction(toast)[0]).toBe('✓ 王先生 2 位 改到 108')
+  })
+
+  it('B6 ★ 點錯修正後原桌（已回空桌）被下一組坐走 → 復原安全失敗，不搶桌', () => {
+    const b = seated()
+    const toast = makeToast()
+    move(b, '108', toast, { afterMin: 2 })
+    const next = seating.walkInSeat('101', { name: '下一組', guests: 2 })
+    lastAction(toast)[1].onClick()
+    expect(toast.error).toHaveBeenCalledWith('原桌 101 已有其他客人，未復原')
+    expect(T('101')).toMatchObject({ status: 'dining', currentBookingId: next.booking.id })
+    expect(T('108')).toMatchObject({ status: 'dining', currentBookingId: b.id })
+  })
 
   it('復原：客人搬回原桌（用餐中、入座時間照舊），新桌回空桌、訂位桌號寫回原桌', () => {
     const b = seated()
@@ -53,7 +94,9 @@ describe('D1 換桌 → 復原換桌', () => {
     move(b, '108', toast)
     expect(T('101').status).toBe('cleaning')
     const [, action, opts] = lastAction(toast)
-    expect(action.label).toMatch(/^↩ 復原換桌$/)
+    // 看得到的字一律「復原」，對象在 aria-label
+    expect(action.label).toBe('復原')
+    expect(action.ariaLabel).toBe('復原換桌 108')
     expect(opts.duration).toBeGreaterThanOrEqual(8000)
     action.onClick()
     expect(T('101')).toMatchObject({ status: 'dining', currentBookingId: b.id, seatedAt })
@@ -255,5 +298,120 @@ describe('H6 兩顆復原鈕的無障礙名稱不同', () => {
     expect(names[0]).toContain('復原取消')
     expect(names[1]).toBe('復原帶位 105')
     expect(new Set(names).size).toBe(2)
+  })
+})
+
+// 尖峰精簡（2026-11）：今日卡／抽屜「直接釋出」不再跳確認框，改 toast 帶「復原釋出」。
+// 快照＝context.finalizeBooking 在動手前拍的 checkoutSnapshot；復原走 undoCheckoutBooking（與復原離席同一支）。
+describe('一鍵釋出（離席＋清桌）→ 復原釋出', () => {
+  const finalizeWithSnapshot = (b) => {
+    const undo = seating.checkoutSnapshot(b.id)
+    const r = seating.finalizeBooking(b.id)
+    return { ...r, undo }
+  }
+
+  it('復原：booking 回已入座、桌回用餐中且保留原入座時間', () => {
+    const b = seated()
+    const seatedAt = T('101').seatedAt
+    const toast = makeToast()
+    const r = finalizeWithSnapshot(b)
+    expect(T('101').status).toBe('vacant')
+    toastFinalizeWithUndo(r, { message: '已釋出', name: b.name, undoCheckoutBooking: seating.undoCheckoutBooking, toast })
+    const [, action, opts] = lastAction(toast)
+    expect(action.label).toBe(undoLabel.finalize())
+    expect(opts.duration).toBe(8000)
+    action.onClick()
+    expect(bookingService.getById(b.id).status).toBe('arrived')
+    expect(T('101')).toMatchObject({ status: 'dining', currentBookingId: b.id, seatedAt })
+    expect(toast.info).toHaveBeenCalled()
+  })
+
+  it('併桌：主桌＋副桌一起倒回', () => {
+    const b = mkBooking({ guests: 10 })
+    seating.assignBookingTablesMulti(b.id, ['101', '102'])
+    expect(seating.seatBooking(b.id).ok).toBe(true)
+    const toast = makeToast()
+    const r = finalizeWithSnapshot(b)
+    toastFinalizeWithUndo(r, { message: '已釋出', name: b.name, undoCheckoutBooking: seating.undoCheckoutBooking, toast })
+    lastAction(toast)[1].onClick()
+    expect(T('101').status).toBe('dining')
+    expect(T('102')).toMatchObject({ status: 'dining', currentBookingId: b.id })
+  })
+
+  it('★ 釋出後桌已被下一組坐走 → 不搶、toast 說明、不拋錯', () => {
+    const b = seated()
+    const toast = makeToast()
+    const r = finalizeWithSnapshot(b)
+    toastFinalizeWithUndo(r, { message: '已釋出', name: b.name, undoCheckoutBooking: seating.undoCheckoutBooking, toast })
+    const next = mkBooking({ name: '下一組' })
+    seating.assignBookingToTable(next.id, '101')
+    seating.seatBooking(next.id)
+    expect(() => lastAction(toast)[1].onClick()).not.toThrow()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('101'))
+    expect(T('101')).toMatchObject({ status: 'dining', currentBookingId: next.id })
+    expect(bookingService.getById(b.id).status).toBe('completed')
+  })
+
+  it('沒有快照（舊資料）→ 只出成功訊息，不給假的復原鈕', () => {
+    const toast = makeToast()
+    toastFinalizeWithUndo({ ok: true }, { message: '已釋出', name: 'x', undoCheckoutBooking: vi.fn(), toast })
+    expect(toast.action).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledWith('已釋出')
+  })
+})
+
+describe('團體整梯清桌釋出／清桌＋接下一梯 toast 的復原', () => {
+  const mkGroup = () => {
+    tableService.bulkWrite([mkTable('101', 6), mkTable('102', 6)])
+    const g = groupService.create({
+      date: '2026-06-15', agencyName: '快樂旅行社', counts: { total: 22 },
+      batches: [
+        { label: '第一梯', timeSlot: '11:30', tableNumbers: ['101', '102'], guests: 12 },
+        { label: '第二梯', timeSlot: '13:00', tableNumbers: ['101', '102'], guests: 10 },
+      ],
+    })
+    return { g, b1: g.batches[0].id, b2: g.batches[1].id }
+  }
+
+  it('整梯清桌釋出：復原倒回待清；其中一桌被別組佔走 → 該桌不搶、toast 說明', () => {
+    const { g, b1 } = mkGroup()
+    seating.seatGroupBatch(g.id, b1)
+    seating.checkoutGroupBatch(g.id, b1)
+    const r = seating.releaseGroupBatch(g.id, b1)
+    const toast = makeToast()
+    toastGroupReleasedWithUndo(r, { message: '已清桌釋出', undoReleaseGroupBatch: seating.undoReleaseGroupBatch, toast })
+    expect(lastAction(toast)[1].label).toBe(undoLabel.groupRelease())
+    const next = mkBooking({ name: '下一組' })
+    seating.assignBookingToTable(next.id, '102'); seating.seatBooking(next.id)
+    lastAction(toast)[1].onClick()
+    expect(T('101').status).toBe('cleaning')
+    expect(T('102')).toMatchObject({ status: 'dining', currentBookingId: next.id })
+    expect(toast.info).toHaveBeenCalledWith(expect.stringContaining('102'))
+  })
+
+  it('清桌＋接下一梯：復原回前一梯待清；桌已離席 → toast.error、桌不動', () => {
+    const { g, b1, b2 } = mkGroup()
+    seating.seatGroupBatch(g.id, b1)
+    seating.checkoutGroupBatch(g.id, b1)
+    const toast = makeToast()
+    const r = seating.seatNextBatchOnTable('101', g.id, b2)
+    toastNextBatchWithUndo(r, { message: '接梯', undoSeatNextBatchOnTable: seating.undoSeatNextBatchOnTable, toast })
+    lastAction(toast)[1].onClick()
+    expect(T('101')).toMatchObject({ status: 'cleaning', currentRef: { batchId: b1 } })
+    // 再接一次、離席後復原 → 失敗
+    const r2 = seating.seatNextBatchOnTable('101', g.id, b2)
+    toastNextBatchWithUndo(r2, { message: '接梯', undoSeatNextBatchOnTable: seating.undoSeatNextBatchOnTable, toast })
+    seating.checkoutGroupTable('101')
+    lastAction(toast)[1].onClick()
+    expect(toast.error).toHaveBeenCalledWith(expect.stringContaining('101'))
+    expect(T('101').currentRef.batchId).toBe(b2)
+  })
+
+  it('沒有快照 → 只出成功訊息', () => {
+    const toast = makeToast()
+    toastGroupReleasedWithUndo({ ok: true }, { message: 'm', undoReleaseGroupBatch: vi.fn(), toast })
+    toastNextBatchWithUndo({ ok: true }, { message: 'm', undoSeatNextBatchOnTable: vi.fn(), toast })
+    expect(toast.action).not.toHaveBeenCalled()
+    expect(toast.success).toHaveBeenCalledTimes(2)
   })
 })

@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, beforeEach, vi } from 'vitest'
+import { describe, it, expect, beforeAll, beforeEach, afterEach, vi } from 'vitest'
 import { INITIAL_TABLES } from '../../src/data/tables'
 
 // === 推送閘門：這台裝置第一次成功拉取雲端之前，一律不推送（service 層迴歸測試）===
@@ -171,6 +171,9 @@ describe('② 只有 applyCloudSnapshot 能開閘', () => {
 })
 
 describe('③ 首拉前在這台新建的資料：首拉後仍在本機，開閘後被推上雲端', () => {
+  // 固定「今天」在 fixture 的日子：本機日期窗（訂位往前 14 天）不可把 fixture 當成窗外修剪掉。
+  beforeEach(() => { vi.useFakeTimers({ toFake: ['Date'] }); vi.setSystemTime(new Date('2026-09-20T10:00:00+08:00')) })
+  afterEach(() => { vi.useRealTimers() })
   it('訂位＋候位：首拉保留、只推這兩筆（不推出廠桌、不推設定）', async () => {
     tableService.listAll()
     const b = newBooking('王先生')

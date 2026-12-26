@@ -18,7 +18,6 @@ vi.mock('../../src/contexts/AuthContext', async (importOriginal) => {
   return { ...actual, useAuth: () => ({ can: (p) => currentCan(p) }) }
 })
 vi.mock('../../src/components/ui/Toast', () => ({ useToast: () => toast, useConfirm: () => vi.fn(async () => true) }))
-vi.mock('../../src/contexts/HandoffContext', () => ({ useHandoff: () => ({ canWrite: false }) }))
 
 const { PERMISSIONS } = await import('../../src/contexts/AuthContext')
 const TableDrawer = (await import('../../src/components/admin/floormap/TableDrawer')).default

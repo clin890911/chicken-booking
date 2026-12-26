@@ -1,8 +1,6 @@
-import { useMemo } from 'react'
 import { formatBookingTables } from '../../../utils/bookingTables'
 import { Modal } from '../../ui'
-import { useBooking } from '../../../contexts/BookingContext'
-import { customerBookings } from '../../../utils/customerHistory'
+import { useCustomerHistory } from '../../../hooks/useCloudHistory'
 import { getNoshowCount } from '../../../services/bookingService'
 import { STATUS_MAP, SOURCE_MAP } from '../../booking/bookingLabels'
 
@@ -16,12 +14,10 @@ function fmtDate(d) {
 function noteText(n) { return typeof n === 'string' ? n : (n?.text || '') }
 
 // 顧客詳情：指標彙總 + 完整來訪記錄時間軸（點名冊顧客卡開啟）。
-// 歷史直接由 bookings 依 normalized phone 過濾，無需後端。
+// 歷史＝本機（近 14 天起）＋雲端 bookingsByPhone（更早的），依 id 去重、本機優先（hooks/useCloudHistory）。
 export default function CustomerDetailModal({ customer, onClose, onAddBooking, onEdit }) {
-  const { bookings } = useBooking()
   const c = customer
-
-  const history = useMemo(() => (c ? customerBookings(bookings, c.phone) : []), [bookings, c])
+  const { history, loading, error, truncated, reload } = useCustomerHistory(c?.phone || '', { enabled: !!c })
 
   if (!c) return null
   const noshow = getNoshowCount(c.phone)
@@ -69,8 +65,16 @@ export default function CustomerDetailModal({ customer, onClose, onAddBooking, o
           <div className="text-sm font-bold text-chicken-brown mb-1.5">
             來訪記錄 <span className="text-chicken-brown/50 font-normal">{history.length} 筆</span>
           </div>
+          {loading && <p className="text-[11px] text-chicken-brown/50 mb-1.5" role="status">正在向雲端載入更早的紀錄…</p>}
+          {error && (
+            <p className="text-[11px] font-bold text-chicken-red mb-1.5" role="alert">
+              更早的紀錄載入失敗：{error}（下面只有本機近期紀錄）
+              <button type="button" onClick={reload} className="ml-2 underline">重試</button>
+            </p>
+          )}
+          {truncated && <p className="text-[11px] text-chicken-brown/50 mb-1.5">雲端只回傳最近 200 筆</p>}
           {history.length === 0 ? (
-            <p className="text-xs text-chicken-brown/50 py-3 text-center">尚無訂位紀錄</p>
+            <p className="text-xs text-chicken-brown/50 py-3 text-center">{loading ? '載入中…' : error ? '本機沒有近期訂位紀錄' : '尚無訂位紀錄'}</p>
           ) : (
             <div className="space-y-1.5">
               {history.map(b => {

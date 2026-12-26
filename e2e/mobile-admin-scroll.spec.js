@@ -9,7 +9,8 @@ import { test, expect } from '@playwright/test'
 const CONTENT = '[data-testid=admin-content]'
 const MAP_SVG = 'svg[aria-label$="桌況圖"]'
 const SEAT = '[data-testid=walkin-seat]'
-const JUMP = '[data-testid=ops-phone-jump]'
+const JUMP = '[data-testid=ops-phone-jump]'            // C 包 #11：頂列 in-flow「↓ 桌況圖」（不再是 fixed 浮鈕）
+const JUMP_BACK = '[data-testid=ops-phone-jump-back]'  // 桌況圖正上方 in-flow「↑ 回今日／回帶位…」
 const BANNER = '[data-testid=mode-banner]'
 const tableOf = (n) => `${MAP_SVG} g[data-table-number="${n}"]`
 
@@ -152,26 +153,31 @@ for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { 
       await noHorizontalOverflow(page, '現場')
     })
 
-    test('跳轉鈕：清單 ⇄ 桌況圖；觸控 ≥ 44px', async ({ page }) => {
+    test('跳轉鈕：清單 ⇄ 桌況圖；觸控 ≥ 44px；in-flow 不是 fixed', async ({ page }) => {
       const jump = page.locator(JUMP)
       expect(Math.round((await jump.boundingBox()).height)).toBeGreaterThanOrEqual(44)
+      expect(await jump.evaluate(el => getComputedStyle(el).position)).not.toBe('fixed')
       await expect(jump).toContainText('桌況圖')
       await jump.tap()
       await expect.poll(() => mapVisibleHeight(page)).toBeGreaterThan(100)
-      await expect(jump).toContainText('回今日')
-      await jump.tap()
+      const back = page.locator(JUMP_BACK)
+      await expect(back).toContainText('回今日')
+      expect(Math.round((await back.boundingBox()).height)).toBeGreaterThanOrEqual(44)
+      await back.tap()
       await expect(page.locator('.lg-tabs button', { hasText: '今日' })).toBeInViewport()
-      await expect(jump).toContainText('桌況圖')
     })
 
     test('帶位：桌況圖選桌 → 跳回 → 確認入座可點且真的入座', async ({ page }) => {
       await page.locator('.lg-tabs button', { hasText: '帶位' }).tap()
+      // 載入時人數未選（C 包驗收 F7）：先點人數
+      const two = page.getByRole('button', { name: '2 位', exact: true })
+      await two.scrollIntoViewIfNeeded()
+      await two.tap()
       await swipeUntil(page, () => hittable(page, SEAT), { step: 100 })
       await page.locator(JUMP).tap()
       await expect.poll(() => mapVisibleHeight(page)).toBeGreaterThan(100)
       await tapCenter(page, tableOf('113'))
-      await expect(page.locator(JUMP)).toContainText('回帶位')
-      await page.locator(JUMP).tap()
+      // C 包 #11：點桌後自動捲回確認鈕（不必再按「回帶位」）
       await expect(page.locator(SEAT)).toContainText('113')
       await expect.poll(() => hittable(page, SEAT)).toBe(true)
       await page.locator(SEAT).tap()
@@ -206,7 +212,7 @@ for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { 
       await expect.poll(() => mapVisibleHeight(page)).toBeGreaterThan(100)
     })
 
-    test('選桌模式（多桌）：橫幅精簡、桌況圖可見、確認入座點得到', async ({ page }) => {
+    test('選桌模式（多桌）：橫幅精簡、桌況圖可見、取消點得到、點桌即入座', async ({ page }) => {
       await page.locator(JUMP).tap()
       const arrive = page.getByRole('button', { name: /到了.*選桌/ }).first()
       await arrive.scrollIntoViewIfNeeded()
@@ -229,12 +235,10 @@ for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { 
       await noHorizontalOverflow(page, '選桌模式')
       await expect(page.locator(JUMP)).toHaveCount(0)
       // 手指放桌況圖上也滑得動：把目標桌滑進來、點下去，橫幅還在
+      // 2026-11 尖峰精簡：單選、無警示、坐得下 → 點桌即入座（不再有橫幅確認鈕）；先確認「取消」點得到，再點桌
+      expect(await hittable(page, await banner.getByRole('button', { name: '取消' }).first().elementHandle())).toBe(true)
       await swipeMapUntilHit(page, tableOf('113'))
       await tapCenter(page, tableOf('113'))
-      const confirm = banner.getByRole('button', { name: /確認/ }).first()
-      await expect(confirm).toBeEnabled()
-      expect(await hittable(page, await confirm.elementHandle())).toBe(true)
-      await banner.getByRole('button', { name: '取消' }).first().tap()
       await expect(banner).toHaveCount(0)
       await expect(page.locator(JUMP)).toBeVisible()
     })
@@ -293,12 +297,14 @@ for (const size of [{ width: 390, height: 844 }, { width: 360, height: 640 }, { 
     })
 
     test('圖例預設收合、可展開；鍵盤提示藏起來', async ({ page }) => {
-      await expect(page.getByText('待清桌', { exact: true })).toBeHidden()
+      const legend = page.getByTestId('ops-map-legend')
+      await expect(legend).toBeHidden()
       await expect(page.getByText(/Tab 選桌/)).toBeHidden()
       const toggle = page.getByRole('button', { name: '圖例' })
       await toggle.scrollIntoViewIfNeeded()
       await toggle.tap()
-      await expect(page.getByText('待清桌', { exact: true })).toBeVisible()
+      await expect(legend).toBeVisible()
+      await expect(legend.getByText('待清', { exact: true })).toBeVisible()
     })
 
     test('電話數字鍵盤不超出視窗', async ({ page }) => {
@@ -379,7 +385,7 @@ for (const size of [{ width: 390, height: 480 }, { width: 320, height: 460 }]) {
   test.describe(`窄又矮 ${size.width}×${size.height}`, () => {
     test.use({ viewport: size, hasTouch: true, isMobile: true })
 
-    test('選桌模式：桌況圖有寬度、點得到桌、確認點得到', async ({ page }) => {
+    test('選桌模式：桌況圖有寬度、點得到桌、點桌即入座', async ({ page }) => {
       await login(page)
       await navTo(page, '現場')
       await expect(page.locator(JUMP)).toBeVisible()
@@ -389,11 +395,10 @@ for (const size of [{ width: 390, height: 480 }, { width: 320, height: 460 }]) {
       const banner = page.locator(BANNER)
       await expect(banner).toBeInViewport()
       expect((await page.locator(MAP_SVG).first().boundingBox()).width).toBeGreaterThan(200)
+      // 2026-11 尖峰精簡：點桌即入座（無警示、坐得下），橫幅隨之收起
       await swipeMapUntilHit(page, tableOf('113'))
       await tapCenter(page, tableOf('113'))
-      const confirm = banner.getByRole('button', { name: /確認/ }).first()
-      await expect(confirm).toBeEnabled()
-      expect(await hittable(page, await confirm.elementHandle())).toBe(true)
+      await expect(banner).toHaveCount(0)
     })
   })
 }
@@ -425,17 +430,26 @@ test.describe('iPad 橫向 1180×820 回歸（尖峰主力，版面與互動不�
 
   test('整頁不捲、左欄與桌況圖尺寸與基準相同、預設籤帶位', async ({ page }) => {
     const m = await metrics(page)
-    expect(m).toEqual({ rail: 704, inner: 479, drawnW: 521, drawnH: 472, short: 49.3, overflow: 0, docOverflow: 0, contentOverflowY: 'hidden', tab: '帶位' })
+    // 方向 B（2026-11）：圖例改收合浮層、不佔高 → 地圖 521×472→548×497、最小桌 49.3→51.9（2F 仍 42，受寬度限制）
+    // inner：左欄第一個可捲區。C 包驗收 F2 起姓氏＋人數鍵獨立成不捲的 data-rail-keys，可捲區只剩電話＋備註（原 479，整個上半部）
+    // drawnH 會因 Math.round 邊界在 496／497 間跳 1px（驗收實測 3 次中 1 次），只放寬這一項
+    expect(Math.abs(m.drawnH - 497)).toBeLessThanOrEqual(1)
+    // 2026-12-26 移除「交班待辦」細列（32px）→ 左欄 704→736、可捲區 277→309；地圖尺寸不變
+    expect({ ...m, drawnH: 497 }).toEqual({ rail: 736, inner: 309, drawnW: 548, drawnH: 497, short: 51.9, overflow: 0, docOverflow: 0, contentOverflowY: 'hidden', tab: '帶位' })
     await page.locator('[role=tablist][aria-label=樓層] button', { hasText: '2F' }).click()
     expect((await metrics(page)).short).toBe(42)
     expect(await hittable(page, SEAT)).toBe(true)
   })
 
-  test('手機專屬的東西都不出現；放大視圖沒有樓層切換；提示與圖例照舊', async ({ page }) => {
+  test('手機專屬的東西都不出現；放大視圖沒有樓層切換；復原欄與圖例照舊', async ({ page }) => {
     await expect(page.locator(JUMP)).toBeHidden()
-    await expect(page.getByRole('button', { name: '圖例' })).toBeHidden()
-    await expect(page.getByText('待清桌', { exact: true })).toBeVisible()
-    await expect(page.getByText(/Tab 選桌/)).toBeVisible()
+    await expect(page.locator(JUMP_BACK)).toBeHidden()
+    // 方向 B（2026-11）：iPad 圖例預設收合——「圖例」鈕在樓層列右端、按了才出浮層（不推擠版面）
+    await expect(page.getByRole('button', { name: '圖例' })).toBeVisible()
+    await expect(page.getByTestId('ops-map-legend')).toBeHidden()
+    // 2026-11-27 第三輪：地圖工具列右端的工程師文案「Tab 選桌…」換成入座復原欄（固定保留、空時淡色「最近動作」）
+    await expect(page.getByText(/Tab 選桌/)).toHaveCount(0)
+    await expect(page.getByTestId('seat-undo-bar')).toBeVisible()
     await page.getByRole('button', { name: '放大視圖' }).click()
     const dialog = page.getByRole('dialog', { name: /放大桌況圖/ })
     await expect(dialog).toBeVisible()

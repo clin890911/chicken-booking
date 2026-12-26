@@ -61,18 +61,14 @@ test('管理端：登入 → 指派桌位（人工選桌確認）→ 指派成�
   await expect(page.getByText(/指派桌位：王大明\s*4\s*位/)).toBeVisible()
 
   // 4) 讀出系統建議桌號（💡 建議 N）
-  const suggestChip = page.getByText(/^建議\s*(?:\d+F・)?\d+/)
+  const suggestChip = page.getByTestId('mode-apply-suggestion')  // C 包：建議桌只放「用建議桌 1F・N」鈕（不再另寫一行「建議 …（自行選桌）」）
   await expect(suggestChip).toBeVisible()
   const chipText = await suggestChip.textContent()
-  const tableNo = (chipText.match(/建議\s*(?:\d+F・)?(\d+)/) || [])[1]
+  const tableNo = (chipText.match(/用建議桌\s*(?:\d+F・)?(\d+)/) || [])[1]
   expect(tableNo).toBeTruthy()
 
-  // 5) 點該桌（SVG 內 <g> 含桌號文字）→ 進入待確認預覽（A6 二步）
+  // 5) 點該桌（SVG 內 <g> 含桌號文字）→ 沒有警示、一張就坐得下 → 一點即成（2026-11 尖峰精簡，不再按「確認指派」）
   await page.locator(`svg g:has(:text-is("${tableNo}"))`).first().click()
-  await expect(page.getByText(`已選：${tableNo}`)).toBeVisible()
-
-  // 6) 按「確認指派」（✓ 已改成線條圖示，按鈕名稱＝純文字）→ 指派成功（成功 toast）
-  await page.getByRole('button', { name: /確認指派/ }).click()
   await expect(page.getByText(new RegExp(`指派至 ${tableNo}.*可指派下一組`))).toBeVisible()
   const tables = await page.evaluate(() => JSON.parse(localStorage.getItem('chicken_tables_v3') || '[]'))
   expect(tables.find(t => t.number === tableNo).status).toBe('reserved')
@@ -88,13 +84,11 @@ test('管理端：09:00 指派 18:00 的訂位 → 只預配（確認句／toast
   await page.getByRole('button', { name: '指派桌位' }).click()
   await expect(page.getByText(/指派桌位：王大明\s*4\s*位/)).toBeVisible()
   await expect(page.getByText('預配 · 桌子先不鎖')).toBeVisible()
-  const chipText = await page.getByText(/^建議\s*(?:\d+F・)?\d+/).textContent()
-  const tableNo = (chipText.match(/建議\s*(?:\d+F・)?(\d+)/) || [])[1]
+  const chipText = await page.getByTestId('mode-apply-suggestion').textContent()
+  const tableNo = (chipText.match(/用建議桌\s*(?:\d+F・)?(\d+)/) || [])[1]
 
+  // 一點即成：預配同樣不再按「確認預配」，toast 帶復原
   await page.locator(`svg g:has(:text-is("${tableNo}"))`).first().click()
-  await expect(page.getByText(`已選：${tableNo}`)).toBeVisible()
-  await expect(page.getByText(/確認指派 王大明/)).toHaveCount(0)
-  await page.getByRole('button', { name: '確認預配', exact: true }).click()
   await expect(page.getByText(new RegExp(`王大明（4 位）已預配 ${tableNo}（桌子現在仍可帶位）`))).toBeVisible()
 
   const state = await page.evaluate(() => ({
@@ -171,13 +165,8 @@ test('管理端：今日預配的空桌顯示「📌 時段 預配」標籤、�
   await expect(t112.getByText(/預配/)).toHaveCount(0)
 })
 
-// PR #138：訂位卡的次要動作收進「⋯ 更多」原生選單，改桌要先展開才點得到。
-async function openMove(page) {
-  const move = page.getByRole('button', { name: '改桌', exact: true }) // ↔ 已改線條圖示，可及名稱＝純文字
-  // <details> 的開合狀態可能跨分頁切換保留（已展開時再點 summary 會收起），故先判斷再展開。
-  if (!(await move.isVisible())) await page.locator('summary', { hasText: '更多' }).first().click()
-  await move.click()
-}
+// 訂位卡的按鈕全部攤開（2026-12-26），改桌一下就到。
+const openMove = (page) => page.getByRole('button', { name: '改桌', exact: true }).click()
 
 for (const { label, original, selected } of [
   {label:'多桌改多桌4+4',original:['101','107'],selected:['105','106']},
@@ -205,9 +194,13 @@ for (const { label, original, selected } of [
   // 回今日訂位入口重新改桌。
   await page.locator('aside').getByRole('button',{name:'訂位',exact:true}).click()
   await openMove(page)
-  for(const n of selected) await page.locator(`svg g:has(:text-is("${n}"))`).first().click()
+  // A2（2026-11-27）：有單桌坐得下時預設單選（點別張＝改選），併桌要先按「＋再加一桌（併桌）」
+  for(const [i,n] of selected.entries()) {
+    if(i===1) await page.getByRole('button',{name:'＋再加一桌（併桌）'}).click()
+    await page.locator(`svg g:has(:text-is("${n}"))`).first().click()
+  }
   await page.getByRole('button',{name:'確認改桌',exact:true}).click()
-  await expect(page.getByText(/已改桌至.*原訂位保留/)).toBeVisible()
+  await expect(page.getByText(/✓ \S+ \d+ 位 改到 \S+/)).toBeVisible()
   state=await read()
   expect([state.booking.assignedTableId,...state.booking.extraTableIds]).toEqual(selected)
   expect(state.booking.status).toBe('confirmed')

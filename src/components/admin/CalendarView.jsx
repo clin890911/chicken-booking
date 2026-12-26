@@ -1,5 +1,6 @@
 import { useMemo, useState, useEffect } from 'react'
 import BookingCard from '../booking/BookingCard'
+import ArchivedBookingCard from '../booking/ArchivedBookingCard'
 import GroupBatchCard from '../booking/GroupBatchCard'
 import { Card, EmptyState, Button } from '../ui'
 import { useBooking } from '../../contexts/BookingContext'
@@ -8,6 +9,55 @@ import Icon from '../ui/Icon'
 import { Armchair } from 'lucide-react'
 import { todayStr, formatDate, addDays, dayLabel } from '../../utils/timeSlots'
 import { mergeDayEntries, summarizeDayGroups } from '../../utils/slotEntries'
+import { useCloudQueryAllowed } from '../../hooks/useCloudHistory'
+import { fetchBookingsRange, fetchGroupsRange, invalidateRemote, mergeById, monthRemotePlan, queryErrorMessage } from '../../services/remoteHistory'
+
+const MONTH_CACHE_TTL_MS = 10 * 60_000 // 窗外的舊月份幾乎不會變：記憶體暫存 10 分鐘
+
+// 本機日期窗外的月份（散客早於今天−14、團體早於今天−90）：整月向雲端查、暫存記憶體。
+// 回 { bookings, groups, remoteBookingIds, remoteGroupIds, status: [{month, loading, error}], retry }。
+function useOutOfWindowMonths(months, localBookings, localGroups) {
+  const bookingsOk = useCloudQueryAllowed('booking.read')
+  const groupsOk = useCloudQueryAllowed('group.read')
+  const [byMonth, setByMonth] = useState({}) // month → { bookings, groups, loading, error }
+  const [nonce, setNonce] = useState(0)
+  const monthsKey = months.join(',')
+  useEffect(() => {
+    let alive = true
+    months.forEach(month => {
+      const plan = monthRemotePlan(month)
+      const wantB = bookingsOk && plan.bookings
+      const wantG = groupsOk && plan.groups
+      if (!wantB && !wantG) return
+      setByMonth(m => ({ ...m, [month]: { ...(m[month] || { bookings: [], groups: [] }), loading: true, error: '' } }))
+      Promise.all([
+        wantB ? fetchBookingsRange(plan.bookings.from, plan.bookings.to, { ttl: MONTH_CACHE_TTL_MS }) : { items: [] },
+        wantG ? fetchGroupsRange(plan.groups.from, plan.groups.to, { ttl: MONTH_CACHE_TTL_MS }) : { items: [] },
+      ])
+        .then(([b, g]) => { if (alive) setByMonth(m => ({ ...m, [month]: { bookings: b.items, groups: g.items, loading: false, error: '' } })) })
+        .catch(err => { if (alive) setByMonth(m => ({ ...m, [month]: { bookings: [], groups: [], loading: false, error: queryErrorMessage(err) } })) })
+    })
+    return () => { alive = false }
+  }, [monthsKey, bookingsOk, groupsOk, nonce]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  return useMemo(() => {
+    const rb = months.flatMap(m => byMonth[m]?.bookings || [])
+    const rg = months.flatMap(m => byMonth[m]?.groups || [])
+    const localB = new Set(localBookings.map(b => String(b.id)))
+    const localG = new Set((localGroups || []).map(g => String(g.id)))
+    return {
+      bookings: rb.length ? mergeById(localBookings, rb) : localBookings,
+      groups: rg.length ? mergeById(localGroups || [], rg) : localGroups,
+      remoteBookingIds: new Set(rb.map(b => String(b.id)).filter(id => !localB.has(id))),
+      remoteGroupIds: new Set(rg.map(g => String(g.id)).filter(id => !localG.has(id))),
+      status: months.filter(m => byMonth[m]?.loading || byMonth[m]?.error).map(m => ({ month: m, loading: !!byMonth[m].loading, error: byMonth[m].error })),
+      retry: () => {
+        months.forEach(m => { invalidateRemote(`bookingsByRange:${m}-`); invalidateRemote(`groupsByRange:${m}-`) })
+        setNonce(n => n + 1)
+      },
+    }
+  }, [byMonth, monthsKey, localBookings, localGroups]) // eslint-disable-line react-hooks/exhaustive-deps
+}
 
 // 日曆分頁雙態：
 //   month（預設）＝整月月曆總覽，點日期 → 自動收合成週條
@@ -17,7 +67,7 @@ import { mergeDayEntries, summarizeDayGroups } from '../../utils/slotEntries'
 // onOpenDay（選用）：月曆格點日期後再呼叫——訂位頁用它直接進「當日排位」（週條換日不觸發，留在清單）。
 // onPlanDay（選用）：當日清單標頭「排位」鈕。focusDate（選用，{date, seq}）：外部要求日曆停在某天（排位返回）。
 export default function CalendarView({ onAssignTable, onOpenGroup, onAddBooking, onMoveTable, onPlanDay, onOpenDay, focusDate }) {
-  const { bookings, groupReservations, tables } = useBooking()
+  const { bookings: localBookings, groupReservations: localGroups, tables } = useBooking()
   const totalSeats = useMemo(() => totalActiveSeats(tables || []), [tables]) // 熱圖分母；測試的 mock context 可能不帶 tables
   const [cursor, setCursor] = useState(() => {
     const d = new Date()
@@ -25,6 +75,17 @@ export default function CalendarView({ onAssignTable, onOpenGroup, onAddBooking,
   })
   const [selected, setSelected] = useState(todayStr())
   const [view, setView] = useState('month') // month=整月總覽 | week=週條+當日清單
+
+  // 正在看的月份（月曆＝游標月；週條＝這週跨到的月份）：本機窗外的部分向雲端補查
+  const visibleMonths = useMemo(() => {
+    if (view === 'month') return [`${cursor.year}-${String(cursor.month + 1).padStart(2, '0')}`]
+    const d = new Date(selected + 'T00:00:00')
+    const start = addDays(d, -d.getDay())
+    return [...new Set([0, 6].map(i => formatDate(addDays(start, i)).slice(0, 7)))]
+  }, [view, cursor, selected])
+  const remote = useOutOfWindowMonths(visibleMonths, localBookings, localGroups)
+  const bookings = remote.bookings
+  const groupReservations = remote.groups
 
   const days = useMemo(() => {
     const first = new Date(cursor.year, cursor.month, 1)
@@ -136,8 +197,22 @@ export default function CalendarView({ onAssignTable, onOpenGroup, onAddBooking,
     return `${d.getFullYear()}年 ${d.getMonth() + 1}月`
   }, [selected])
 
+  const cloudStatus = remote.status.length > 0 && (
+    <div className={`rounded-xl px-3 py-2 text-xs ${remote.status.some(x => x.error) ? 'bg-chicken-red/10 text-chicken-red font-bold' : 'bg-sky-50 text-sky-800'}`}
+      role={remote.status.some(x => x.error) ? 'alert' : 'status'}>
+      {remote.status.map(x => (
+        <div key={x.month}>
+          {x.loading
+            ? `${x.month.replace('-', ' 年 ')} 月較早的紀錄不在本機，正在向雲端載入…`
+            : <>{x.month.replace('-', ' 年 ')} 月雲端紀錄載入失敗：{x.error}（目前只顯示本機資料）<button type="button" onClick={remote.retry} className="ml-2 underline">重試</button></>}
+        </div>
+      ))}
+    </div>
+  )
+
   return (
     <div className="space-y-4">
+      {cloudStatus}
       {view === 'month' ? (
         <div key="month" className="animate-soft-enter">
           <Card>
@@ -312,10 +387,13 @@ export default function CalendarView({ onAssignTable, onOpenGroup, onAddBooking,
                 {dayEntries.map(({ slot, bookings: list, groupBatches }) => (
                   <div key={slot || 'unscheduled'} className="space-y-2">
                     {list.map(b => (
-                      <BookingCard key={b.id} booking={b} onAssign={onAssignTable} onMove={onMoveTable} />
+                      remote.remoteBookingIds.has(String(b.id))
+                        ? <ArchivedBookingCard key={b.id} booking={b} />
+                        : <BookingCard key={b.id} booking={b} onAssign={onAssignTable} onMove={onMoveTable} />
                     ))}
                     {groupBatches.map(({ group, batch }) => (
-                      <GroupBatchCard key={`${group.id}:${batch.id || batch.timeSlot}`} group={group} batch={batch} onOpen={onOpenGroup} />
+                      <GroupBatchCard key={`${group.id}:${batch.id || batch.timeSlot}`} group={group} batch={batch}
+                        onOpen={remote.remoteGroupIds.has(String(group.id)) ? undefined : onOpenGroup} />
                     ))}
                   </div>
                 ))}

@@ -1,4 +1,5 @@
 import { undoLabel } from './tableUndo'
+import { CAPACITY_EXCLUDED_STATUSES, calcSlotCapacity, isDayClosedForClosures } from './capacity'
 
 // 訂位卡／訂位詳情／桌位抽屜共用的「確認後動作」純函式。
 // 這裡不碰 React：確認對話框（useConfirm）留在元件內，元件確認後才呼叫這些函式。
@@ -59,14 +60,43 @@ export function cancelWithUndo(booking, { cancelBooking, undoCancelBooking, toas
     { duration: 8000 })
 }
 
-// 離席後 toast 的「一鍵釋出」：主桌＋併桌副桌一起從待清桌釋成空桌（seatingService.releaseCheckedOutTables，
-// 只清仍由這筆持有的待清桌），toast 列出實際釋出的所有桌號；已被清好／別組接手的桌略過並說明。
-export function releaseAfterCheckout(booking, { releaseCheckedOutTables, toast }) {
-  const r = releaseCheckedOutTables(booking.id)
-  if (!r?.ok) return toast.error('釋出失敗：' + (r?.error || '未知錯誤'))
-  const released = r.released || []
-  const skipped = r.skipped || []
-  const skipMsg = skipped.length ? `（${skipped.join('、')} 已清好或已有下一組，未動）` : ''
-  if (released.length) toast.success(`${released.join('、')} 已釋出${skipMsg}`)
-  else if (skipped.length) toast.info(`${skipped.join('、')} 已清好或已有下一組，無需釋出`)
+// 用餐中 → 其實還沒到（按錯「到了」，8 秒復原已過）。不問確認、直接做，toast 帶 8 秒復原倒回用餐中（入座時間照舊）。
+// 桌況抽屜、訂位卡、訂位詳情、當日排位共用。回傳 true／false 給詳情頁決定要不要關。
+export function revertArrivalWithUndo(booking, { revertArrival, undoRevertArrival, toast }) {
+  const r = revertArrival(booking.id)
+  if (!r?.ok) { toast.error('改回待到失敗：' + (r?.error || '未知錯誤')); return false }
+  const nums = (r.tableNumbers || []).join('、')
+  const tableMsg = !nums ? '，桌位請重新指派' : r.held ? `，${nums} 仍保留給這組` : `，${nums} 回到空桌（預配仍在）`
+  toast.action(`${booking.name} 已改回待到${tableMsg}`, { label: '↩ 復原', onClick: () => {
+    const u = undoRevertArrival(r.undo)
+    if (!u?.ok) return toast.error('復原失敗：' + (u?.error || '未知錯誤'))
+    toast.info(`已復原：${booking.name} 回到用餐中`)
+  } }, { duration: 8000 })
+  return true
+}
+
+// 恢復已取消的訂位前要講清楚的事（確認框逐行列出）。純函式，方便單測。
+//   客人可能已收到取消通知、恢復不會再通知 → 一定提醒打電話；其餘有才列。
+export function restoreCancelledNotes(booking, { bookings = [], tables = [], groupReservations = [], settings = {} } = {}) {
+  const notes = []
+  if (booking.cancellationReason?.source === 'guest') notes.push('這筆是客人自己取消的，請先跟客人確認。')
+  const digits = String(booking.phone || '').replace(/\D/g, '')
+  const same = digits && bookings.find(b => b.id !== booking.id && b.date === booking.date
+    && !CAPACITY_EXCLUDED_STATUSES.includes(b.status) && String(b.phone || '').replace(/\D/g, '') === digits)
+  if (same) notes.push(`這支電話當天已有另一筆 ${same.timeSlot} ${same.guests} 位的訂位，請確認不是重複。`)
+  if (isDayClosedForClosures(settings, booking.date)) notes.push('當天是公休日。')
+  else if (booking.timeSlot) {
+    const left = calcSlotCapacity(tables, bookings, booking.date, booking.timeSlot, settings, groupReservations, { ignoreOnlineClosure: true })
+    if (left < Number(booking.guests || 0)) notes.push(`這個時段只剩 ${Math.max(0, left)} 位，恢復後會超過。`)
+  }
+  notes.push('桌位要重新指派；系統不會通知客人，請打電話告知。')
+  return notes
+}
+export function restoreCancelled(booking, { restoreCancelledBooking, onAssign, toast }) {
+  const r = restoreCancelledBooking(booking.id)
+  if (!r?.ok) { toast.error('恢復失敗：' + (r?.error || '未知錯誤')); return false }
+  const msg = `已恢復 ${booking.name} ${booking.timeSlot} 的訂位，尚未配桌`
+  if (onAssign) toast.action(msg, { label: '指派桌位', onClick: () => onAssign({ ...booking, status: 'confirmed', assignedTableId: null, extraTableIds: [] }) }, { duration: 8000 })
+  else toast.success(msg)
+  return true
 }

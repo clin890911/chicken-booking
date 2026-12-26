@@ -6,7 +6,7 @@ import { useBookingActions } from './useBookingActions'
 import EditBookingModal from './EditBookingModal'
 import { STATUS_MAP, SOURCE_MAP, fmtTime, fmtDateTime } from './bookingLabels'
 import { normalize } from '../../services/customerService'
-import { customerBookings } from '../../utils/customerHistory'
+import { useCustomerHistory, useCustomerLookup } from '../../hooks/useCloudHistory'
 import { dayLabel, seatingForSlot } from '../../utils/timeSlots'
 import { copyText } from '../../utils/clipboard'
 import { bookingTableNumbers, formatBookingTables } from '../../utils/bookingTables'
@@ -72,7 +72,7 @@ function ActionButton({ onClick, tone = 'neutral', children, className = '', dis
 }
 
 function SheetBody({ booking, onClose, onAssign, onFocusTable, onMove }) {
-  const { settings, customers, bookings } = useBooking()
+  const { settings, customers } = useBooking()
   const toast = useToast()
   const [editing, setEditing] = useState(false)
   const act = useBookingActions(booking, { onAssign, onMove })
@@ -81,14 +81,18 @@ function SheetBody({ booking, onClose, onAssign, onFocusTable, onMove }) {
   const seating = seatingForSlot(settings, booking.timeSlot)
   const tableNums = bookingTableNumbers(booking)
   const phoneKey = normalize(booking.phone)
-  const customer = useMemo(
+  const localCustomer = useMemo(
     () => (phoneKey ? (customers || []).find(c => normalize(c.phone) === phoneKey) || null : null),
     [customers, phoneKey],
   )
-  // 這位客人的其他訂位（排除本筆），最新在前；只顯示前 3 筆當「熟客脈絡」
+  // 本機日期窗外的老顧客：顧客檔向雲端補查（本機有就不查）。
+  const lookup = useCustomerLookup(localCustomer ? '' : booking.phone)
+  const customer = localCustomer || lookup.customer
+  // 這位客人的其他訂位（排除本筆），最新在前；只顯示前 3 筆當「熟客脈絡」。本機＋雲端更早的紀錄合併去重。
+  const cloudHistory = useCustomerHistory(booking.phone, { enabled: !!customer })
   const history = useMemo(
-    () => (phoneKey ? customerBookings(bookings, booking.phone).filter(b => b.id !== booking.id) : []),
-    [bookings, booking.phone, booking.id, phoneKey],
+    () => cloudHistory.history.filter(b => b.id !== booking.id),
+    [cloudHistory.history, booking.id],
   )
   const notes = booking.notes || {}
   const hasTags = notes.pet || notes.child || notes.mobility
@@ -125,11 +129,11 @@ function SheetBody({ booking, onClose, onAssign, onFocusTable, onMove }) {
       </div>
 
       {/* 警示列（有才顯示）：no-show / 黑名單 / 取消原因 / LINE 送達 / 客人自行修改 */}
-      {(act.noshowCount > 0 || customer?.blacklisted || booking.cancellationReason?.reason || lineBlocked || booking.lastGuestEditAt) && (
+      {(act.noshowCount > 0 || customer?.blacklisted || (booking.status === 'cancelled' && booking.cancellationReason?.reason) || lineBlocked || booking.lastGuestEditAt) && (
         <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
           {act.noshowCount > 0 && <span className="rounded-full bg-chicken-red text-white px-2 py-0.5">no-show ×{act.noshowCount}</span>}
           {customer?.blacklisted && <span className="rounded-full bg-chicken-red text-white px-2 py-0.5">黑名單{customer.blacklistReason ? `：${customer.blacklistReason}` : ''}</span>}
-          {booking.cancellationReason?.reason && <span className="rounded-full bg-chicken-red/10 text-chicken-red px-2 py-0.5">取消原因：{booking.cancellationReason.reason}</span>}
+          {booking.status === 'cancelled' && booking.cancellationReason?.reason && <span className="rounded-full bg-chicken-red/10 text-chicken-red px-2 py-0.5">取消原因：{booking.cancellationReason.reason}</span>}
           {lineBlocked && <span className="rounded-full bg-chicken-red/10 text-chicken-red px-2 py-0.5">LINE 無法送達</span>}
           {booking.lastGuestEditAt && <span className="rounded-full bg-[#06C755]/10 text-[#06A848] px-2 py-0.5">客人自行修改 {fmtDateTime(booking.lastGuestEditAt)}</span>}
         </div>
@@ -202,6 +206,13 @@ function SheetBody({ booking, onClose, onAssign, onFocusTable, onMove }) {
           </div>
           {customer.allergies && <div className="text-xs font-bold text-chicken-red">過敏：{customer.allergies}</div>}
           {customer.notes && <div className="text-xs text-chicken-brown/70 italic">「{customer.notes}」</div>}
+          {cloudHistory.error && (
+            <div className="text-[11px] font-bold text-chicken-red" role="alert">
+              更早的訂位載入失敗：{cloudHistory.error}
+              <button type="button" onClick={cloudHistory.reload} className="ml-2 underline">重試</button>
+            </div>
+          )}
+          {cloudHistory.loading && <div className="text-[11px] text-chicken-brown/45" role="status">正在向雲端載入更早的訂位…</div>}
           {history.length > 0 && (
             <div className="pt-1 border-t border-chicken-brown/5">
               <div className="text-[10px] font-bold text-chicken-brown/45 mb-1">其他訂位（最近 {Math.min(3, history.length)} 筆 / 共 {history.length} 筆）</div>
@@ -259,6 +270,12 @@ function SheetBody({ booking, onClose, onAssign, onFocusTable, onMove }) {
         )}
         {act.show.restore && (
           <ActionButton tone="neutral" className="col-span-2" onClick={then(async () => { act.restore(); return true })}><GlyphText size={16}>↩ 恢復為待到</GlyphText></ActionButton>
+        )}
+        {act.show.unarrive && (
+          <ActionButton tone="neutral" onClick={then(act.unarrive)}>其實還沒到</ActionButton>
+        )}
+        {act.show.uncancel && (
+          <ActionButton tone="primary" className="col-span-2" onClick={then(act.uncancel)}>恢復訂位</ActionButton>
         )}
         {act.show.noshow && (
           <ActionButton tone="danger" onClick={then(act.noshow)}>標 No-show</ActionButton>

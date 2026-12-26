@@ -43,11 +43,12 @@ describe('AddBookingView：今天自動預選的時段不沿用到別天', () =>
     type(container.querySelector('input[placeholder="王小姐"]'), '余先生')
   }
   const fillAndSubmit = () => { fill(); click(btn(b => b.textContent.includes('確認新增'))) }
-  // 時段空 → 底部操作列收成「還差：時段」pill、沒有確認鈕（缺漏提示回來）
+  // 時段空 → 底部列出「還差 時段」；確認鈕仍在（不可消失），但按了只提示、不會建立
   const expectSlotMissing = () => {
     fill()
-    expect(btn(b => b.textContent.includes('確認新增'))).toBeUndefined()
     expect(btn(b => b.textContent.trim() === '時段')).toBeDefined()
+    expect(btn(b => b.textContent.includes('確認新增')).textContent).toBe('確認新增')
+    click(btn(b => b.textContent.includes('確認新增')))
     expect(bookingCtx.addBooking).not.toHaveBeenCalled()
   }
   const chip = (hhmm) => btn(b => b.textContent.trim().startsWith(hhmm))

@@ -10,6 +10,8 @@ import * as tableService from './tableService'
 import { splitFields, normalizeSplit, forcedChildNotes } from '../utils/partySplit'
 import { squeezeSeats } from '../utils/capacity'
 import { formatAttribution } from '../utils/adAttribution'
+import * as localStore from './localStore'
+import { adoptFetchedCustomer } from './remoteHistory'
 
 const STORAGE_KEY = 'chicken_bookings_v1'
 const NOSHOW_KEY = 'chicken_noshow_v1'
@@ -37,14 +39,14 @@ function releaseAllTablesIfHeldBy(booking, bookingId) {
 
 function read() {
   try {
-    return JSON.parse(localStorage.getItem(STORAGE_KEY) || '[]')
+    return JSON.parse(localStore.getItem(STORAGE_KEY) || '[]')
   } catch {
     return []
   }
 }
 
 function write(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(list))
 }
 
 function uid() {
@@ -157,6 +159,9 @@ export function create(data) {
 
   // upsert 到 customers（自動建立顧客檔）
   if (booking.phone) {
+    // 本機日期窗外的老顧客：帶檔時從雲端查到過 → 先收進本機，upsert 才會更新既有顧客檔，
+    // 不會另建一份空白顧客檔推上去蓋掉黑名單／備註／過敏（見 services/remoteHistory）。
+    adoptFetchedCustomer(booking.phone)
     customerService.upsert({
       phone: booking.phone,
       name: booking.name,
@@ -408,14 +413,14 @@ export function unassignTable(bookingId) {
 // === No-show 記錄 ===
 function readNoshow() {
   try {
-    return JSON.parse(localStorage.getItem(NOSHOW_KEY) || '{}')
+    return JSON.parse(localStore.getItem(NOSHOW_KEY) || '{}')
   } catch {
     return {}
   }
 }
 
 function writeNoshow(obj) {
-  localStorage.setItem(NOSHOW_KEY, JSON.stringify(obj))
+  localStore.setItem(NOSHOW_KEY, JSON.stringify(obj))
 }
 
 export function recordNoshow(booking) {

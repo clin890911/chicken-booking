@@ -66,13 +66,23 @@ describe('SettingsView：本機同步狀態落地失敗要有畫面警示（不�
 
   it('localPersistDegraded=false：不顯示警示列', () => {
     render()
-    expect(container.textContent).not.toContain('本機儲存空間不足')
+    expect(container.querySelector('[data-testid="local-persist-banner"]')).toBeNull()
   })
 
-  it('localPersistDegraded=true：顯示明確警示（不是只有 console，畫面上看得到）', () => {
+  it('localPersistDegraded=true、原因未知：顯示明確警示（私密模式為主、空間不足為次）', () => {
     bookingCtx.localPersistDegraded = true
     render()
-    expect(container.textContent).toContain('本機儲存空間不足或瀏覽器處於無痕/私密瀏覽模式')
+    expect(container.textContent).toContain('無痕/私密瀏覽模式')
     expect(container.textContent).toContain('佈局變更可能在重新整理後遺失')
+  })
+
+  it('配額已滿：警示列顯示真正原因與已用量（BookingContext 傳入的 localPersistMessage）', () => {
+    bookingCtx.localPersistDegraded = true
+    bookingCtx.localPersistMessage = '本機儲存空間已滿（已用約 4.9 MB）：新資料仍會上傳雲端'
+    render()
+    const banner = container.querySelector('[data-testid="local-persist-banner"]')
+    expect(banner.textContent).toContain('本機儲存空間已滿')
+    expect(banner.textContent).toContain('4.9 MB')
+    expect(banner.textContent).not.toContain('無痕')
   })
 })

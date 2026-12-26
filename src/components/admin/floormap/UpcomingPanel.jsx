@@ -8,22 +8,25 @@ import { useAuth } from '../../../contexts/AuthContext'
 import { useToast, useConfirm } from '../../ui/Toast'
 import { todayStr } from '../../../utils/timeSlots'
 import { overdueMinOf, fmtOverdueMin } from '../../../utils/bookingPulse'
-import { buildTodayTimeline, matchesTimelineQuery } from '../../../utils/todayTimeline'
+import { buildTodayTimeline, matchesTimelineQuery, matchesBookingQuery } from '../../../utils/todayTimeline'
 import { buildGroupHolds, todayActiveGroups } from '../../../utils/groupLive'
-import { seatAfterArriveConfirm, toastSeatedWithUndo } from '../../../utils/arriveSeat'
+import { seatAfterArriveConfirm, toastSeatedWithUndo, arriveActionFor } from '../../../utils/arriveSeat'
+import { seatedText, seatedTablesOf } from '../../../utils/seatFeedback'
 import { assignmentKind } from '../../../utils/tableStatus'
 import { bookingTableNumbers } from '../../../utils/bookingTables'
 import { getNoshowCount } from '../../../services/bookingService'
 import Icon from '../../ui/Icon'
-import { MOVE_COMBO_REASON } from '../../booking/useBookingActions'
+import { MOVE_COMBO_REASON, useBookingActions } from '../../booking/useBookingActions'
 import { formatPhone } from '../../../utils/phoneFormat'
 import { splitSuffix } from '../../../utils/partySplit'
 import { cancelWithUndo } from '../../../utils/bookingActions'
 import EditBookingModal from '../../booking/EditBookingModal'
+import BookingNote from '../../booking/BookingNote'
 import GroupBatchRow from '../ops/GroupBatchRow'
 import GroupTodayCard from '../ops/GroupTodayCard'
 import GroupSheet from '../group/GroupSheet'
-import { ArrowLeftRight, Phone, X } from 'lucide-react'
+import { ArrowLeftRight, X } from 'lucide-react'
+import { SEAT_PRIMARY, SEAT_SECONDARY } from '../ops/seatButtons'
 
 
 // 搜尋口徑（姓名／電話／桌號；團體：旅行社／導遊／桌號）見 utils/todayTimeline.matchesTimelineQuery
@@ -33,14 +36,14 @@ import { ArrowLeftRight, Phone, X } from 'lucide-react'
 function QuickAssignButtons({ b, quick, onQuickAssign, onAssignTable, outline = false, withPick = true }) {
   return <>
     <button onClick={() => onQuickAssign?.(b)} aria-label={`${b.name} 指派 ${quick.table}`}
-      className={`px-3 min-h-[44px] rounded-md text-xs font-bold ${outline ? 'border border-chicken-red/50 text-chicken-red' : 'bg-chicken-red text-white'}`}>
+      className={outline ? `${SEAT_SECONDARY} !px-3 text-xs` : `${SEAT_PRIMARY} !px-3 text-xs`}>
       {quick.lockKind === 'preassign' ? '預配' : '指派'} {quick.table}
     </button>
-    {withPick && <button onClick={() => onAssignTable?.(b)} aria-label={`${b.name} 到地圖選別桌`} className="px-3 min-h-[44px] border rounded-md text-xs font-bold text-chicken-brown/70">選桌</button>}
+    {withPick && <button onClick={() => onAssignTable?.(b)} aria-label={`${b.name} 到地圖選別桌`} className={`${SEAT_SECONDARY} !px-3 text-xs`}>選桌</button>}
   </>
 }
 
-function BookingCard({ b, now, kind, quick = null, onQuickAssign, onClickBooking, onOpenDetail, onAssignTable, onArriveSeat, onMoveTable, onMoveBlocked, onSeat, onNoshow, onComplete, onEdit, onCancel, perms, flash = false }) {
+function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign, onClickBooking, onOpenDetail, onAssignTable, onArriveSeat, onMoveTable, onMoveBlocked, onSeat, onNoshow, onComplete, onEdit, onCancel, perms, flash = false }) {
   const overdueMin = overdueMinOf(b.timeSlot, now)
   const overdue = overdueMin > 15 // 與 classifyTodayPulse graceMin 同口徑
   const assigned = !!b.assignedTableId
@@ -57,6 +60,9 @@ function BookingCard({ b, now, kind, quick = null, onQuickAssign, onClickBooking
   // 未配桌的客人到了：選桌即入座（指派＋入座一步，見 OperationsView.startArriveSeat）——尖峰省 3–4 下
   const showArriveSeat = showAssign && !!onArriveSeat
   const showSeat = assigned && perms.booking && perms.table
+  // 預配的桌此刻被別組佔（arriveSeat.arriveActionFor＝'reseat'，與報到列同一支判斷）：
+  // 主鈕直接是「到了 · 換桌入座」（選桌確認＝改配＋入座），不再顯示「客人到了」→ 確認框 → 入座失敗（A4）
+  const showReseat = showSeat && reseat && !!onArriveSeat
   const showNoshow = overdue && perms.booking && perms.table   // markNoshow 會釋出本筆鎖住的桌
   const showComplete = overdue && (assigned ? perms.booking && perms.table : perms.booking)
   // 改桌：已有桌的待到訂位從更多操作進現場整組選桌。
@@ -98,8 +104,8 @@ function BookingCard({ b, now, kind, quick = null, onQuickAssign, onClickBooking
             <span className="text-sm font-bold truncate min-w-0">{b.name}</span>
           </div>
           {/* 完整電話（取代過去的「…506」末碼）：店員要能照著撥；無電話不顯示。
-              刻意是純文字、不是 tel: 連結——撥號走「⋯ 更多 → 撥打電話」，避免兩個撥號熱區相鄰，
-              尖峰時點卡片常誤撥。電話不截斷，人數那段在窄欄時可截斷。 */}
+              刻意是純文字、不是 tel: 連結——店裡的電話沒接到平板、按了沒用（2026-12-26 Barry：撥號鈕拿掉），
+              尖峰時也不會誤撥。電話不截斷，人數那段在窄欄時可截斷。 */}
           <div className="flex items-baseline gap-2 mt-0.5 min-w-0">
             {formatPhone(b.phone) && <span data-testid="phone-full" className="text-sm tabular-nums whitespace-nowrap flex-shrink-0 font-bold text-chicken-brown">{formatPhone(b.phone)}</span>}
             <span className="text-xs text-chicken-brown/60 truncate">{b.guests} 位{splitSuffix(b)}</span>
@@ -126,24 +132,35 @@ function BookingCard({ b, now, kind, quick = null, onQuickAssign, onClickBooking
         </div>
       </div>
 
+      {/* 需求標籤＋備註放在按鈕上面：客人到之前就看得到，不必點進詳情 */}
+      {(b.notes?.pet || b.notes?.child || b.notes?.mobility) && (
+        <div className="flex gap-1 mt-1.5 flex-wrap">
+          {b.notes.pet && <span className="inline-flex items-center gap-0.5 text-xs bg-chicken-yellow/15 text-chicken-yellow px-1.5 py-0.5 rounded-full"><Icon name="paw" size={11} />寵物</span>}
+          {b.notes.child && <span className="inline-flex items-center gap-0.5 text-xs bg-chicken-green/15 text-chicken-green px-1.5 py-0.5 rounded-full"><Icon name="child" size={11} />兒童</span>}
+          {b.notes.mobility && <span className="inline-flex items-center gap-0.5 text-xs bg-chicken-brown/15 text-chicken-brown px-1.5 py-0.5 rounded-full"><Icon name="wheelchair" size={11} />行動</span>}
+        </div>
+      )}
+      <BookingNote booking={b} className="mt-1.5" />
+
       <div className="mt-2 flex items-center gap-2 flex-wrap" onClick={e => e.stopPropagation()}>
-        {showSeat ? <button onClick={() => onSeat?.(b)} className="px-3 min-h-[44px] bg-chicken-green text-white rounded-md text-xs font-bold">客人到了</button>
+        {showReseat ? <button onClick={() => onArriveSeat(b)} aria-label={`${b.name} 到了，換桌入座`} title={`預配 ${tableLabel} 此刻有別組：選一張空桌，確認即入座`} className={`${SEAT_PRIMARY} !px-3 text-xs`}>到了 · 換桌入座</button>
+          : showSeat ? <button onClick={() => onSeat?.(b)} className={`${SEAT_PRIMARY} !px-3 text-xs`}>客人到了</button>
           : showArriveSeat ? <>
-            <button onClick={() => onArriveSeat(b)} aria-label={`${b.name} 到了，選桌入座`} className="px-3 min-h-[44px] bg-chicken-green text-white rounded-md text-xs font-bold">到了 · 選桌入座</button>
+            <button onClick={() => onArriveSeat(b)} aria-label={`${b.name} 到了，選桌入座`} className={`${SEAT_PRIMARY} !px-3 text-xs`}>到了 · 選桌入座</button>
             {quick ? <QuickAssignButtons b={b} quick={quick} onQuickAssign={onQuickAssign} onAssignTable={onAssignTable} outline withPick={false} />
-              : <button onClick={() => onAssignTable?.(b)} className="px-3 min-h-[44px] border border-chicken-red/50 text-chicken-red rounded-md text-xs font-bold">指派桌位</button>}
+              : <button onClick={() => onAssignTable?.(b)} className={`${SEAT_SECONDARY} !px-3 text-xs`}>指派桌位</button>}
           </>
           : showAssign ? (quick ? <QuickAssignButtons b={b} quick={quick} onQuickAssign={onQuickAssign} onAssignTable={onAssignTable} />
-            : <button onClick={() => onAssignTable?.(b)} className="px-3 min-h-[44px] bg-chicken-red text-white rounded-md text-xs font-bold">指派桌位</button>) : null}
+            : <button onClick={() => onAssignTable?.(b)} className={`${SEAT_PRIMARY} !px-3 text-xs`}>指派桌位</button>) : null}
         {/* 2026-10-17 卡片減量（Barry：按鈕太多、「客人到了」和「已完成」看起來一樣）：
             第一層只留「聯絡＋主動作（客人到了／到了·選桌入座／指派）＋更多＋詳情」。
             「已完成」改名「補登：來過、已吃完」收進更多——它是事後補登（客人沒按入座就吃完走了），
             不是「到了」，放第一層會被當成同義鈕誤按。No-show 的「先聯絡」提醒已在確認框裡，選單不再重複。 */}
-        {/* 第一排第二顆＝「改桌」（2026-10-17：撥號還沒接、到店最常做的是換桌）。聯絡改收進更多。 */}
+        {/* 第一排第二顆＝「改桌」（2026-10-17：撥號還沒接、到店最常做的是換桌）。撥號鈕已拿掉（2026-12-26）。 */}
         {canMove && <button type="button" aria-disabled={isCombo ? 'true' : undefined} onClick={() => isCombo ? onMoveBlocked?.() : onMoveTable(b)} title={isCombo ? MOVE_COMBO_REASON : `重新選擇桌位（目前${preassigned ? '預配' : ''} ${tableLabel}）`}
-          className={`inline-flex items-center gap-1 min-h-[44px] px-3 border rounded-md text-xs font-bold ${isCombo ? 'text-chicken-brown/40' : 'text-chicken-brown'}`}><ArrowLeftRight size={14} strokeWidth={2.4} aria-hidden="true" className="shrink-0" />改桌</button>}
+          className={`${SEAT_SECONDARY} !px-3 text-xs ${isCombo ? '!text-chicken-brown/40' : ''}`}><ArrowLeftRight size={14} strokeWidth={2.4} aria-hidden="true" className="shrink-0" />改桌</button>}
         {hasMenu ? <details data-popover>
-          <summary className="cursor-pointer list-none min-h-[44px] px-3 flex items-center rounded-md border text-xs" aria-label={`${b.name} 更多操作`}>⋯ 更多</summary>
+          <summary className={`${SEAT_SECONDARY} !px-3 text-xs cursor-pointer list-none`} aria-label={`${b.name} 更多操作`}>⋯ 更多</summary>
           {/* 浮出選單以「整張卡片」為定位基準（details 不設 relative）：左右貼齊卡片內距，
               垂直位置留在原本的流位置（top 不設）——不會往右溢出被側欄裁掉，也不會把下面的卡片推開 */}
           <div className="absolute left-3 right-3 z-20 mt-1 bg-white rounded-lg border shadow-lg p-1 flex flex-col" onKeyDown={e => { if (e.key === 'Escape') { const el = e.currentTarget.closest('details'); el.open = false; el.querySelector('summary').focus() } }}>
@@ -151,7 +168,6 @@ function BookingCard({ b, now, kind, quick = null, onQuickAssign, onClickBooking
             <button onClick={e => { e.currentTarget.closest('details').open = false; (onOpenDetail || onClickBooking)?.(b) }} className="min-h-[44px] px-3 text-left text-xs font-bold">查看詳情</button>
             {showArriveSeat && quick && <button onClick={e => { e.currentTarget.closest('details').open = false; onAssignTable?.(b) }} className="min-h-[44px] px-3 text-left text-xs font-bold">到地圖選別桌指派</button>}
             {canEdit && <button onClick={e => { e.currentTarget.closest('details').open = false; onEdit(b) }} className="min-h-[44px] px-3 text-left text-xs font-bold">改人數／時段／備註</button>}
-            {b.phone && <a href={`tel:${b.phone.replace(/[^+\d]/g, '')}`} aria-label={`聯絡 ${b.name} ${b.phone}`} className="min-h-[44px] px-3 flex items-center gap-1 text-xs"><Phone size={14} strokeWidth={2.2} aria-hidden="true" />撥打電話</a>}
             {showComplete && <button onClick={e => { e.currentTarget.closest('details').open = false; onComplete?.(b) }} title="客人其實有來、也吃完了，只是當時沒按入座" className="min-h-[44px] px-3 text-left text-xs text-chicken-green font-bold">補登：來過、已吃完</button>}
             {showNoshow && <button onClick={e => { e.currentTarget.closest('details').open = false; onNoshow?.(b) }} className="min-h-[44px] px-3 text-left text-chicken-red text-xs border-t border-chicken-brown/10">沒來：標 No-show</button>}
             {canCancel && <button onClick={e => { e.currentTarget.closest('details').open = false; onCancel(b) }} className={`min-h-[44px] px-3 text-left text-chicken-red text-xs ${showNoshow ? '' : 'border-t border-chicken-brown/10'}`}>取消訂位</button>}
@@ -161,13 +177,23 @@ function BookingCard({ b, now, kind, quick = null, onQuickAssign, onClickBooking
           : <button type="button" onClick={() => (onOpenDetail || onClickBooking)?.(b)} className="min-h-[44px] px-2 text-xs text-chicken-brown/60">詳情 ›</button>}
       </div>
 
-      {(b.notes?.pet || b.notes?.child || b.notes?.mobility) && (
-        <div className="flex gap-1 mt-1.5">
-          {b.notes.pet && <span className="inline-flex items-center gap-0.5 text-[10px] bg-chicken-yellow/15 text-chicken-yellow px-1.5 py-0.5 rounded-full"><Icon name="paw" size={11} />寵物</span>}
-          {b.notes.child && <span className="inline-flex items-center gap-0.5 text-[10px] bg-chicken-green/15 text-chicken-green px-1.5 py-0.5 rounded-full"><Icon name="child" size={11} />兒童</span>}
-          {b.notes.mobility && <span className="inline-flex items-center gap-0.5 text-[10px] bg-chicken-brown/15 text-chicken-brown px-1.5 py-0.5 rounded-full"><Icon name="wheelchair" size={11} />行動</span>}
-        </div>
-      )}
+    </div>
+  )
+}
+
+// 搜尋才會列出的「今天已取消」：取消後 8 秒復原提示消失，現場唯一找得回來的地方（2026-12-26 前台實走）。
+function CancelledRow({ b, onAssignTable }) {
+  const act = useBookingActions(b, { onAssign: onAssignTable })
+  return (
+    <div data-booking-id={b.id} className="p-2.5 rounded-lg border border-chicken-brown/15 bg-chicken-brown/5">
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="shrink-0 text-xs font-bold text-chicken-brown/60 tabular-nums">{b.timeSlot}</span>
+        <span className="font-bold text-sm text-chicken-brown truncate">{b.name}</span>
+        {formatPhone(b.phone) && <span data-testid="phone-full" className="text-xs font-bold tabular-nums whitespace-nowrap shrink-0 text-chicken-brown">{formatPhone(b.phone)}</span>}
+        <span className="text-xs text-chicken-brown/60 whitespace-nowrap">{b.guests} 位</span>
+      </div>
+      <BookingNote booking={b} className="mt-1.5" />
+      {act.show.uncancel && <button type="button" onClick={act.uncancel} className={`${SEAT_SECONDARY} !px-3 text-xs mt-1.5`}>恢復訂位</button>}
     </div>
   )
 }
@@ -190,10 +216,11 @@ function SeatedRow({ b, now, onOpenTable, onMoveTable, onEdit, perms }) {
         <span className="text-xs text-chicken-brown/60 truncate">{b.guests} 位{SOURCE_ZH[b.source] ? ` · ${SOURCE_ZH[b.source]}` : ''}</span>
         {since != null && <span className="ml-auto shrink-0 text-[11px] font-bold text-chicken-brown/60">用餐 {since} 分</span>}
       </div>
+      <BookingNote booking={b} className="mt-1.5" />
       <div className="mt-1.5 flex items-center gap-2 flex-wrap">
         {canMove && <button type="button" onClick={() => onMoveTable(b)} title="換到別桌"
-          className="inline-flex items-center gap-1 min-h-[44px] px-3 border rounded-md text-xs font-bold"><ArrowLeftRight size={14} strokeWidth={2.4} aria-hidden="true" />改桌</button>}
-        {canEdit && <button type="button" onClick={() => onEdit(b)} className="min-h-[44px] px-3 border rounded-md text-xs font-bold">改人數／備註</button>}
+          className={`${SEAT_SECONDARY} !px-3 text-xs`}><ArrowLeftRight size={14} strokeWidth={2.4} aria-hidden="true" />改桌</button>}
+        {canEdit && <button type="button" onClick={() => onEdit(b)} className={`${SEAT_SECONDARY} !px-3 text-xs`}>改人數／備註</button>}
         {tables.length > 0 && <button type="button" onClick={() => onOpenTable(b)} className="min-h-[44px] px-2 text-xs text-chicken-brown/60">桌況 ›</button>}
       </div>
     </div>
@@ -342,26 +369,33 @@ export default function UpcomingPanel({ onClickBooking, onOpenDetail = null, onA
   // 防呆與報到列同一個口徑（utils/arriveSeat.seatAfterArriveConfirm → preassignArriveConflictLines）：主桌＋副桌每張都查，
   //   今日團體保留 → 確認；他筆預配「與現在入座的用餐區間重疊」→ 確認；不重疊的預配（晚上那輪）不擋。
   //   （過去用 seatTableWarnings 不看時段，12:00 入座也會為 20:30 的預配跳確認，白多一下。）
-  // 成功 toast 帶 5 秒復原（共用 toastSeatedWithUndo：booking 與桌一起倒、被別組佔走不搶）。
+  // 成功 toast 帶 8 秒復原（共用 toastSeatedWithUndo：booking 與桌一起倒、被別組佔走不搶）。
   const handleSeat = (b) => seatAfterArriveConfirm(b, { confirm, bookings, groupHoldTables, settings, now: new Date() }, () => {
-    const tableNo = bookingTableNumbers(b).join('、')
+    const tableNo = bookingTableNumbers(b)
     const r = seatBooking(b.id)
     if (!r?.ok) {
       const msg = '入座失敗：' + (r?.error || '未知錯誤')
       // 桌被別組佔用／停用 → toast 直接帶「改桌」出口
+      // 預配桌剛被別組坐走（按下前一刻才變）→ 出口與報到列一致：「換桌入座」
+      if (onArriveSeat && arriveActionFor(bookings.find(x => x.id === b.id) || b, tables) === 'reseat') {
+        return toast.action(msg, { label: '換桌入座', onClick: () => onArriveSeat(b) }, { type: 'error', duration: 8000 })
+      }
       if (onMoveTable && ['confirmed', 'pending'].includes(b.status)) {
         return toast.action(msg, { label: '改桌', onClick: () => onMoveTable(b) }, { type: 'error', duration: 8000 })
       }
       return toast.error(msg)
     }
-    toastSeatedWithUndo(r, { message: `${b.name} 已入座 ${tableNo}`, name: b.name, undoSeatBooking, toast })
+    toastSeatedWithUndo(r, { message: seatedText({ name: b.name, guests: b.guests, tables: seatedTablesOf(r, b, tableNo[0]) }), name: b.name, undoSeatBooking, toast })
   })
 
   // 今日已入座（訂位、現場、候位入座都是 status＝arrived 的 booking；結帳後轉 completed 就離開清單）＋進行中的團體梯次。
   // 最近入座的排最前——剛帶進去的最可能要改桌／改人數。排序在 buildTodayTimeline。
   const seatedAll = timeline.seated
 
-  if (timeline.overdue.length + timeline.soon.length + timeline.later.length + seatedAll.length + timeline.done.length === 0) {
+  const cancelledAll = bookings.filter(b => b.date === today && b.status === 'cancelled')
+  const cancelled = searching ? cancelledAll.filter(b => matchesBookingQuery(b, query)) : []
+
+  if (cancelledAll.length + timeline.overdue.length + timeline.soon.length + timeline.later.length + seatedAll.length + timeline.done.length === 0) {
     return (
       <div className="text-center py-6 text-xs text-chicken-brown/40">
         今日已無待到訂位
@@ -374,7 +408,7 @@ export default function UpcomingPanel({ onClickBooking, onOpenDetail = null, onA
     <GroupBatchRow key={e.key} entry={e} now={now} expanded={expandedKey === e.key} onToggle={toggleExpanded}
       onFocusTable={onFocusTable} onReseatBatch={onReseatBatch} onOpenSheet={setSheetGroup} />
   ) : (
-    <BookingCard key={e.key} b={e.booking} now={now} kind={kindOf(e.booking)} quick={quickOf(e.booking)} onQuickAssign={onQuickAssign}
+    <BookingCard key={e.key} b={e.booking} now={now} kind={kindOf(e.booking)} reseat={arriveActionFor(e.booking, tables) === 'reseat'} quick={quickOf(e.booking)} onQuickAssign={onQuickAssign}
       onClickBooking={onClickBooking} onOpenDetail={onOpenDetail} onEdit={b => setEditingId(b.id)} onCancel={handleCancel} onAssignTable={onAssignTable} onArriveSeat={onArriveSeat} onMoveTable={onMoveTable} onMoveBlocked={() => toast.info(MOVE_COMBO_REASON)} onSeat={handleSeat} onNoshow={handleNoshow}
       onComplete={handleComplete} perms={perms} flash={e.key === flashBookingId} />
   )
@@ -388,7 +422,7 @@ export default function UpcomingPanel({ onClickBooking, onOpenDetail = null, onA
 
   const doneOpen = showDone || (searching && done.length > 0)
 
-  const matchCount = overdue.length + soon.length + later.length + seated.length + done.length
+  const matchCount = overdue.length + soon.length + later.length + seated.length + done.length + cancelled.length
   return (
     <div className="space-y-3">
       {editingBooking && <EditBookingModal booking={editingBooking} onClose={() => setEditingId(null)} />}
@@ -433,6 +467,12 @@ export default function UpcomingPanel({ onClickBooking, onOpenDetail = null, onA
       )}
       {searching && matchCount === 0 && (
         <div role="status" className="text-center py-6 text-xs text-chicken-brown/60">找不到符合「{query.trim()}」的今日訂位</div>
+      )}
+      {cancelled.length > 0 && (
+        <div data-section="cancelled" className="space-y-2">
+          <div className="text-[11px] font-bold text-chicken-brown/65">今天已取消（{cancelled.length} 組）</div>
+          {cancelled.map(b => <CancelledRow key={b.id} b={b} onAssignTable={onAssignTable} />)}
+        </div>
       )}
       {overdue.length > 0 && (
         <div data-section="overdue" className="space-y-2">

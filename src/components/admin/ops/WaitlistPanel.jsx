@@ -3,7 +3,6 @@ import { useAuth } from '../../../contexts/AuthContext'
 import { seatingPerms } from '../../../utils/seatingPerms'
 import { waitlistDay, formatEstWait } from '../../../services/waitlistService'
 import { todayStr } from '../../../utils/timeSlots'
-import { commandId } from '../../../services/handoffService'
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { Modal, Input } from '../../ui'
 import { useToast, useConfirm } from '../../ui/Toast'
@@ -15,6 +14,8 @@ import HonorificNameField, { composeName, DEFAULT_TITLE } from './HonorificNameF
 import WaitlistHistorySheet from './WaitlistHistorySheet'
 import FloatingPhoneKeypad from './FloatingPhoneKeypad'
 import { X } from 'lucide-react'
+
+const commandId = () => crypto.randomUUID()
 
 // 候位人數上限與散客後台相同（200，見 GuestCountField／PartySizeField）；線上訂位的 12 人上限不在這裡。
 // 超過單桌常見容量（12）＝大組，入座時需併桌（seatingService 的候位入座已支援併桌）。
@@ -209,7 +210,7 @@ export default function WaitlistPanel({ onSeatWaitlist, onConvert }) {
 
       {!!skipped.length&&<section aria-label="暫過號候位" className="mt-3 space-y-2"><h3 className="font-bold text-sm">暫過號 · 保留原號</h3>{skipped.map(w=><div key={w.id} className="p-2 border rounded-lg text-sm"><div className="flex items-baseline gap-2 flex-wrap"><b>#{w.queueNumber} {w.name}</b><span>{w.partySize} 位{splitSuffix(w)}</span><PhoneLink phone={w.phone} className="text-sm" /></div>{canEdit&&<div className="flex gap-2"><button disabled={!!busy} onClick={()=>changeQueue(w,'return')} className="min-h-[44px] px-3 border rounded-lg">{busy===w.id?'儲存中…':'回來了'}</button><button disabled={!!busy} onClick={async()=>{if(await confirm(`確定讓 #${w.queueNumber} 棄號？`,{title:'棄號',danger:true}))await changeQueue(w,'leave')}} className="min-h-[44px] px-3 border rounded-lg">棄號</button></div>}</div>)}</section>}
       {/* 取號 Modal */}
-      <Modal open={showAdd} onClose={() => { if(!busy) setShowAdd(false) }} title="候位取號" footer={
+      <Modal open={showAdd} onClose={() => { if(!busy) setShowAdd(false) }} title="候位取號" pinFooter footer={
         <>
           <button disabled={!!busy} onClick={() => setShowAdd(false)} className="btn-secondary px-4 py-2">取消</button>
           <button disabled={!!busy} onClick={handleAdd} className="btn-primary px-4 py-2">{busy==='add'?'確認取號中…':pendingWaitlistCommands.some(e=>e.command.action==='create')?'確認原取號':'取號'}</button>

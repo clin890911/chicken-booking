@@ -12,7 +12,9 @@ import { isTableUsableOnDate, normalizeOutage } from '../utils/tableAvailability
 import { groupTableNumbers, CAPACITY_EXCLUDED_STATUSES, overlappingBookedTables, assignmentWindow, bookingOverlapsWindow, occupancyMinutes, rangesOverlap, lockKindFor, preassignConflicts, squeezeSeats, SQUEEZE_PER_TABLE } from '../utils/capacity'
 import { seatedMoveWarningSignature } from '../utils/seatedMoveWarnings'
 import { buildGroupHolds } from '../utils/groupLive'
+import { preferFloorFirst, preferFloorCombo } from '../utils/floorPreference'
 import { todayStr, nowSlot, formatDate } from '../utils/timeSlots'
+import * as localStore from './localStore'
 
 // === 停用/維修守門（service 層底線；UI 防線會被新介面或程式呼叫繞過）===
 // 所有「把客人放上桌」的入口共用：今日停用或維修中的桌一律拒絕。
@@ -247,6 +249,57 @@ export function undoSeatBooking(snap = {}) {
   }
   if (assignment) bookingService.update(bookingId, { assignedTableId: assignment.assignedTableId ?? null, extraTableIds: assignment.extraTableIds || [] })
   nums.forEach(n => (restore[n] === 'reserved' ? tableService.reserveTable(n, bookingId) : tableService.clearTable(n)))
+  return { ok: true, tableNumbers: nums }
+}
+
+// === 用餐中 → 其實還沒到（8 秒復原過了才發現按錯「到了」）===
+// 與 undoSeatBooking 的差別：沒有入座前的快照可用，所以依「現在」重建——
+//   - 只動仍由本筆用餐中的桌；已改派／被別組或團體接手的桌不碰，也不留在訂位上（不留孤兒桌號）
+//   - 桌怎麼還：與指派桌位同一條規則（capacity.lockKindFor）——接近／已過時段＝保留給這組（reserved），
+//     離時段還早＝只預配、桌回空桌（不憑空鎖住一張現在還能帶位的桌）
+//   - 沒有「待到」過的（現場直接帶位、候位入座）不適用：前者沒有 actualArrivalTime、後者 createdBy＝waitlist
+// 回傳 undo 快照：這顆自己按錯時可倒回用餐中（undoRevertArrival），入座時間照舊。
+export function canRevertArrival(booking, today = todayStr()) {
+  return !!booking && booking.status === 'arrived' && booking.date === today && !!booking.actualArrivalTime
+    && booking.createdBy !== 'waitlist' && !booking.waitlistCommandId
+}
+export function revertArrival(bookingId, { now = new Date() } = {}) {
+  const booking = bookingService.getById(bookingId)
+  if (!booking) return { ok: false, error: '訂位不存在' }
+  if (!canRevertArrival(booking)) return { ok: false, error: '這筆訂位目前不能改回待到' }
+  const mine = bookingTableNumbers(booking)
+    .map(n => tableService.getByNumber(n))
+    .filter(t => t && t.status === 'dining' && heldBy(t, bookingId) && !t.currentRef)
+  const hold = lockKindFor({ date: booking.date, timeSlot: booking.timeSlot, now }) === 'hold'
+  const undo = {
+    bookingId,
+    prev: { actualArrivalTime: booking.actualArrivalTime, assignedTableId: booking.assignedTableId ?? null, extraTableIds: booking.extraTableIds || [] },
+    tables: mine.map(t => ({ number: String(t.number), seatedAt: t.seatedAt || null })),
+  }
+  const nums = undo.tables.map(t => t.number)
+  bookingService.setStatus(bookingId, 'confirmed')   // 會清掉 actualArrivalTime
+  bookingService.assignTables(bookingId, nums)
+  nums.forEach(n => (hold ? tableService.reserveTable(n, bookingId) : tableService.clearTable(n)))
+  return { ok: true, tableNumbers: nums, held: hold, undo }
+}
+// revertArrival 的反向：訂位仍待到、桌仍是剛放回去的樣子（本筆保留，或無人的空桌）才倒回；
+// 任一張被別組用了 → 整組不動、安全失敗。
+export function undoRevertArrival({ bookingId, prev, tables = [] } = {}) {
+  const booking = bookingId != null ? bookingService.getById(bookingId) : null
+  if (!booking) return { ok: false, error: '訂位不存在' }
+  const nums = tables.map(t => t.number)
+  const current = bookingTableNumbers(booking)
+  if (booking.status !== 'confirmed' || current.length !== nums.length || current.some(n => !nums.includes(n))) {
+    return { ok: false, error: '這筆訂位的狀態已被更動，未復原' }
+  }
+  const taken = nums.filter(n => {
+    const t = tableService.getByNumber(n)
+    if (!t || t.currentRef) return true
+    return !((t.status === 'reserved' && heldBy(t, bookingId)) || (t.status === 'vacant' && t.currentBookingId == null))
+  })
+  if (taken.length) return { ok: false, code: 'table-occupied', error: `${taken.join('、')} 已被別組使用，未復原` }
+  bookingService.update(bookingId, { status: 'arrived', ...prev })
+  tables.forEach(s => tableService.setStatus(s.number, 'dining', { currentBookingId: bookingId, currentRef: null, seatedAt: s.seatedAt || prev?.actualArrivalTime || new Date().toISOString() }))
   return { ok: true, tableNumbers: nums }
 }
 
@@ -546,6 +599,22 @@ export function undoCancelBooking(bookingId, { tableNumbers = [], preassignedTab
   return { ok: true, restored, failed, status: restoreStatus }
 }
 
+// === 恢復已取消的訂位（取消的 8 秒復原過了才發現）===
+// 只把訂位改回待到、一律未配桌：原本的桌號在取消時已清掉，桌可能早就給了別組，不猜也不搶，由店員重新指派。
+// 「入座復原」自動取消的（候位、現場帶位）不是客人的訂位，不可恢復。
+export function canRestoreCancelled(booking, today = todayStr()) {
+  return !!booking && booking.status === 'cancelled' && !!booking.date && booking.date >= today
+    && booking.createdBy !== 'waitlist' && booking.autoFlag !== 'walkin-undo'
+}
+export function restoreCancelledBooking(bookingId) {
+  const booking = bookingService.getById(bookingId)
+  if (!booking) return { ok: false, error: '訂位不存在' }
+  if (!canRestoreCancelled(booking)) return { ok: false, error: '這筆訂位目前不能恢復' }
+  bookingService.setStatus(bookingId, 'confirmed')
+  bookingService.assignTables(bookingId, [])
+  return { ok: true }
+}
+
 // === 候位 → 入座（拖到空桌）===
 // 流程：候位 #15 → 拖到 A2 空桌 → 自動建一筆 walk-in booking + 桌位 dining
 export function seatWaitlist(waitId, tableNumber) {
@@ -771,7 +840,7 @@ export function replacePendingBookingTables(bookingId, tableNumbers, { now = new
   })
   // localStorage 兩份資料寫入失敗時還原快照；不留下半組改桌。
   const keys = ['chicken_tables_v3', 'chicken_bookings_v1']
-  const snapshots = keys.map(key => localStorage.getItem(key))
+  const snapshots = keys.map(key => localStore.getItem(key))
   try {
     const written = tableService.bulkWrite(nextTables)
     if (!written.ok) return written
@@ -779,7 +848,7 @@ export function replacePendingBookingTables(bookingId, tableNumbers, { now = new
     if (!changed) throw new Error('訂位不存在')
     return { ok: true, booking: changed, tableNumbers: nums, kind }
   } catch {
-    try { keys.forEach((key, i) => snapshots[i] == null ? localStorage.removeItem(key) : localStorage.setItem(key, snapshots[i])) }
+    try { keys.forEach((key, i) => snapshots[i] == null ? localStore.removeItem(key) : localStore.setItem(key, snapshots[i])) }
     catch { return { ok: false, error: '裝置儲存異常，請重新整理確認桌況後再操作' } }
     return { ok: false, error: '改桌儲存失敗，原配桌已保留，請重試' }
   }
@@ -787,6 +856,24 @@ export function replacePendingBookingTables(bookingId, tableNumbers, { now = new
 
 // 已入座整組换桌：保留訂位與原用餐起點，撤出的桌待清潔；不重走 arrival。
 // confirmedConflictTables 僅涵蓋店員已看過並勾選確認的預配／團保桌。
+// B6「點錯修正」：撤出的原桌若入座未滿 QUICK_FIX_MOVE_MS（5 分鐘，看那張桌自己的 seatedAt）→ 客人根本還沒用過，
+//   直接回空桌，不變待清（過去 0 分鐘的桌也變待清，外場被叫去清一張乾淨的桌，店員因此不敢改）；滿 5 分鐘照舊待清。
+//   只動本筆持有的原桌（own() 已要求原桌全部 currentBookingId＝本筆；別組的桌本來就不在 original 裡）。
+//   沒有 seatedAt（舊資料 reserved 鎖桌）一律照舊待清——保守，不猜。回傳 freedTables／cleaningTables 給呈現層講清楚。
+//   復原（undoSeatedMove）本來就接受「待清或空桌、且沒人持有」的原桌，空桌被別組坐走就安全失敗。
+export const QUICK_FIX_MOVE_MS = 5 * 60 * 1000
+// 原桌入座未滿 5 分鐘＝點錯修正（B6）。seatedAt 缺或無效 → false（照舊待清）。
+// seatedAt 比現在晚：1 分鐘內當成時鐘誤差（算 0 分鐘）；晚超過 1 分鐘＝他台時鐘明顯偏差、無從判斷坐了多久 →
+// 不視為點錯修正，照舊轉待清（保守：寧可多清一次桌，不把可能用過的桌直接放給下一組）。
+export const QUICK_FIX_CLOCK_SKEW_MS = 60 * 1000
+export function isQuickFixMove(table, now = new Date()) {
+  const at = table?.status === 'dining' && table.seatedAt ? new Date(table.seatedAt).getTime() : NaN
+  if (!Number.isFinite(at)) return false
+  const elapsed = new Date(now).getTime() - at
+  if (elapsed < -QUICK_FIX_CLOCK_SKEW_MS) return false
+  return elapsed < QUICK_FIX_MOVE_MS
+}
+
 export function replaceSeatedBookingTables(bookingId, tableNumbers, { now = new Date(), confirmedConflictTables = [], confirmedWarningSignature, originalTableNumbers } = {}) {
   const booking = bookingService.getById(bookingId)
   if (!booking || booking.status !== 'arrived') return { ok: false, error: '僅已入座訂位可調整位子' }
@@ -824,14 +911,20 @@ export function replaceSeatedBookingTables(bookingId, tableNumbers, { now = new 
     || original.map(n => tables.find(t => String(t.number) === n)?.seatedAt).find(Boolean)
     || booking.actualArrivalTime || null
   const updatedAt = now.toISOString()
+  const freedTables = []
+  const cleaningTables = []
   const next = tables.map(t => {
     const n = String(t.number)
     if (nums.includes(n)) return { ...t, status: 'dining', currentBookingId: bookingId, currentRef: null, seatedAt: original.includes(n) ? (t.seatedAt || start) : start, mergedWith: null, blockReason: null, updatedAt }
-    if (original.includes(n)) return { ...t, status: 'cleaning', currentBookingId: null, currentRef: null, seatedAt: null, mergedWith: null, blockReason: null, updatedAt }
+    if (original.includes(n) && heldBy(t, bookingId)) {
+      const quickFix = isQuickFixMove(t, now)
+      ;(quickFix ? freedTables : cleaningTables).push(n)
+      return { ...t, status: quickFix ? 'vacant' : 'cleaning', currentBookingId: null, currentRef: null, seatedAt: null, mergedWith: null, blockReason: null, updatedAt }
+    }
     return t
   })
   const keys = ['chicken_tables_v3', 'chicken_bookings_v1']
-  const snapshots = keys.map(key => localStorage.getItem(key))
+  const snapshots = keys.map(key => localStore.getItem(key))
   try {
     const written = tableService.bulkWrite(next)
     if (!written.ok) return written
@@ -844,9 +937,9 @@ export function replaceSeatedBookingTables(bookingId, tableNumbers, { now = new 
       if (!released.ok) throw new Error('預配解除失敗')
       releasedPreassigns.push({ bookingId: id, name: allBookings.find(b => String(b.id) === String(id))?.name || '', tableNumbers: released.tableNumbers || [], released: released.released || [] })
     }
-    return { ok: true, booking: changed, tableNumbers: nums, releasedPreassigns }
+    return { ok: true, booking: changed, tableNumbers: nums, releasedPreassigns, freedTables, cleaningTables }
   } catch {
-    try { keys.forEach((key, i) => snapshots[i] == null ? localStorage.removeItem(key) : localStorage.setItem(key, snapshots[i])) }
+    try { keys.forEach((key, i) => snapshots[i] == null ? localStore.removeItem(key) : localStore.setItem(key, snapshots[i])) }
     catch { return { ok: false, error: '裝置儲存異常，請重新整理確認桌況後再操作' } }
     return { ok: false, error: '換桌儲存失敗，原配桌已保留，請重試' }
   }
@@ -984,13 +1077,15 @@ export function timeConflictTableNumbers({ bookingId, date, timeSlot, mode = 'ho
 // opts（可選）＝{ bookingId, date, timeSlot, mode, now }：帶了就再排除「依佔用區間會撞桌」的桌
 //   （timeConflictTableNumbers）。建議桌、新增表單候選、訂位卡「建議桌 N」全部走這一條，不各算各的。
 //   只有「建議／候選」才帶 opts；現場指派/帶位的可點選集合一律不帶（不可縮小，預配/團保靠警示＋勾選解鎖）。
+// opts.preferFloor（2026-11-27 C 包）：店員目前看的樓層——容量合適的前提下排前面（utils/floorPreference，排序偏好不是硬限制）。
 export function findSuitableTables(partySize, opts = null) {
   const today = opts?.now ? formatDate(opts.now) : todayStr()
   const conflicts = opts ? timeConflictTableNumbers(opts) : null
-  return tableService.listAll()
+  const sorted = tableService.listAll()
     .filter(t => isTableUsableOnDate(t, today) && t.status === 'vacant' && squeezeSeats([t]) >= partySize)
     .filter(t => !conflicts || !conflicts.has(String(t.number)))
     .sort(bySuitability(partySize))
+  return opts?.preferFloor ? preferFloorFirst(sorted, partySize, opts.preferFloor) : sorted
 }
 
 // 候選排序（findSuitableTables 與預配型候選共用）：浪費小 → 1F 優先 → 桌號
@@ -1036,18 +1131,19 @@ export function preassignableTables(partySize, { bookingId, date, timeSlot, now 
 // （timeConflictTableNumbers，與鎖桌型候選同一支 helper，只差 mode）。第一張＝建議桌。
 export function findPreassignCandidates(partySize, opts = {}) {
   const conflicts = timeConflictTableNumbers({ ...opts, mode: 'preassign' })
-  return preassignableTables(partySize, opts).filter(t => !conflicts.has(String(t.number)))
+  const list = preassignableTables(partySize, opts).filter(t => !conflicts.has(String(t.number)))
+  return opts?.preferFloor ? preferFloorFirst(list, partySize, opts.preferFloor) : list
 }
 
 // 幫一筆今日訂位挑桌（新增表單、現場新增面板、訂位卡「建議桌」、現場指派模式的建議）：
 // 依鎖桌時機（capacity.lockKindFor）分流 → { kind:'hold'|'preassign', tables }（已排序、第一張＝建議）。
 //   hold      ＝現在就鎖桌：此刻空桌、依鎖桌區間不撞他筆（findSuitableTables mode 'hold'）
 //   preassign ＝只預配：findPreassignCandidates
-export function findReserveCandidates(partySize, { bookingId, date, timeSlot, now = new Date() } = {}) {
+export function findReserveCandidates(partySize, { bookingId, date, timeSlot, now = new Date(), preferFloor = null } = {}) {
   const kind = lockKindFor({ date, timeSlot, now })
   const tables = kind === 'hold'
-    ? findSuitableTables(partySize, { bookingId, date, timeSlot, mode: 'hold', now })
-    : findPreassignCandidates(partySize, { bookingId, date, timeSlot, now })
+    ? findSuitableTables(partySize, { bookingId, date, timeSlot, mode: 'hold', now, preferFloor })
+    : findPreassignCandidates(partySize, { bookingId, date, timeSlot, now, preferFloor })
   return { kind, tables }
 }
 
@@ -1187,12 +1283,13 @@ export function suggestTableCombo(partySize, opts = {}) {
   const pool = tableService.listAll()
     .filter(t => isTableUsableOnDate(t, today) && t.status === 'vacant' && (Number(t.capacity) || 0) > 0)
     .filter(t => !conflicts.has(String(t.number)))
-  return suggestComboFromPool(pool, need)
+  return suggestComboFromPool(pool, need, { preferFloor: opts?.preferFloor || null })
 }
 
 // suggestTableCombo 的純函式核心：給定「可選桌池」與人數，挑最佳組合（規則同上，含擠一擠退路）。
 // 規劃頁「當日排位」用它對未來日的可選桌池（daySeatingPlan.assignableTables）出建議——不讀今日桌況。
-export function suggestComboFromPool(poolInput = [], partySize = 0) {
+// opts.preferFloor：目前樓層的組合桌數相同、座位最多多 2 席 → 優先（utils/floorPreference.preferFloorCombo）。
+export function suggestComboFromPool(poolInput = [], partySize = 0, { preferFloor = null } = {}) {
   const need = Math.max(0, Number(partySize) || 0)
   const pool = (poolInput || []).filter(t => (Number(t.capacity) || 0) > 0)
   const floors = [...new Set(pool.map(t => t.floor))]
@@ -1203,7 +1300,7 @@ export function suggestComboFromPool(poolInput = [], partySize = 0) {
         a.tableNumbers.length - b.tableNumbers.length ||
         a.effSeats - b.effSeats ||
         (a.floor === b.floor ? 0 : a.floor === '1F' ? -1 : 1))
-    return { best: enoughFloors[0] || null, perFloor }
+    return { best: preferFloorCombo(enoughFloors, preferFloor), perFloor }
   }
   const finish = (r, squeezed) => {
     const picked = pool.filter(t => r.tableNumbers.includes(String(t.number)))
@@ -1380,6 +1477,31 @@ export function setTableOutageGuarded(number, outage) {
 // 重要：團體生命週期內永不建立 booking 文件；桌位以 currentRef 連到 group/batch。
 // =====================================================================
 
+// 整梯入座「做完能不能一下倒回」：每張桌都是無人持有的空桌，或是「別梯」的團體待清桌（本梯自己坐著的不算）。
+function seatUndoableTables(tableNumbers, groupId, batchId) {
+  return (tableNumbers || []).length > 0 && tableNumbers.every(n => {
+    const t = tableService.getByNumber(n)
+    if (t?.status === 'vacant' && t.currentBookingId == null && !t.currentRef) return true
+    const ref = t?.currentRef
+    return t?.status === 'cleaning' && t.currentBookingId == null && !!ref?.groupId && !!ref.batchId
+      && !(ref.groupId === groupId && ref.batchId === batchId)
+  })
+}
+// 給 UI：這次梯次入座有沒有復原？沒有（例如接走散客待清桌、重按）就退回確認框，不能既不問也不能倒。
+export function canUndoSeatGroupBatch(groupId, batchId, swap = null) {
+  const batch = (groupService.getById(groupId)?.batches || []).find(b => b.id === batchId)
+  if (!batch) return false
+  // swap＝改派預演：圈桌的 from 換成 to 之後再判斷（改派桌位最後那一下整梯入座）
+  const nums = (batch.tableNumbers || []).map(n => (swap && String(n) === String(swap.from) ? String(swap.to) : n))
+  // 有桌被佔／停用 → 這次入座會被 seatGroupBatch 擋下（走改派），根本不會動資料，不需要為它問確認
+  const blocked = nums.some(n => {
+    const t = tableService.getByNumber(n)
+    const sameBatchSeated = t?.currentRef?.groupId === groupId && t.currentRef?.batchId === batchId
+    return !t || !tableUsableToday(t) || (!['vacant', 'cleaning'].includes(t.status) && !sameBatchSeated)
+  })
+  return blocked || seatUndoableTables(nums, groupId, batchId)
+}
+
 // 團體梯次到店入座：把該梯次圈的桌全部設 dining 並連到 group/batch；團 status→arrived。
 export function seatGroupBatch(groupId, batchId) {
   const group = groupService.getById(groupId)
@@ -1427,17 +1549,121 @@ export function seatGroupBatch(groupId, batchId) {
   // 入座後檢查它是否已無桌可指（最後一桌被接走＝原梯跑完 → 落 releasedAt，必要時自動結團；
   // 否則原梯清空的桌會在之後被畫回團保、「梯次入座」按鈕復活）。只收 cleaning：用餐中的別梯桌上面已擋下。
   const displaced = new Map()
+  const displacedTables = []
   tables.forEach(n => {
     const t = tableService.getByNumber(n)
     const ref = t?.currentRef
     if (t?.status !== 'cleaning' || !ref?.groupId || !ref.batchId) return
     if (ref.groupId === groupId && ref.batchId === batchId) return
     displaced.set(`${ref.groupId}|${ref.batchId}`, ref)
+    displacedTables.push({ tableNumber: String(n), ref: { ...ref } })
   })
+  // 復原快照：每張桌入座前都是「無人持有的空桌」，或是「前梯／別團的團體待清桌」（第二梯接第一梯桌，兩段用餐最常見）才給。
+  // 接走待清桌的復原要把那張桌連同前梯的 currentRef 倒回待清、並把「前梯因此落的 releasedAt／自動結團」一併倒回
+  // （snapshot.displaced／settled；undoSeatGroupBatch 逐項守門）。本梯部分桌早已坐著（重按）、或待清桌不是團體桌
+  // （散客待清桌）時不給——那兩種倒回去會動到不屬於這一動的資料（UI 見 canUndoSeatGroupBatch：沒有復原就退回確認框）。
+  const undoable = seatUndoableTables(tables, groupId, batchId)
+  const undo = undoable ? { groupId, batchId, tableNumbers: tables.map(String), prevGroupStatus: group.status } : null
   tables.forEach(n => tableService.seatTableForGroup(n, groupId, batchId))
   if (group.status !== 'arrived') groupService.setStatus(groupId, 'arrived')
-  displaced.forEach(ref => settleBatchIfDone(ref.groupId, ref.batchId))
-  return { ok: true, tableNumbers: tables }
+  const settled = []
+  displaced.forEach(ref => {
+    const s = settleBatchIfDone(ref.groupId, ref.batchId)
+    if (s.batchReleased) settled.push({ ref: { ...ref }, ...s })
+  })
+  if (undo && displacedTables.length) { undo.displaced = displacedTables; undo.settled = settled }
+  return undo ? { ok: true, tableNumbers: tables, undo } : { ok: true, tableNumbers: tables }
+}
+
+// 梯次收斂的復原守門／執行（seatGroupBatch／seatNextBatchOnTable 接走前梯待清桌的復原共用）。
+// entries＝[{ ref:{groupId,batchId}, batchReleased, groupCompleted, prevGroupStatus }]（settleBatchIfDone 的結果＋原梯 ref）。
+// settleUndoError：動手前先驗——這次收斂落的 releasedAt／結團必須「仍在」才倒（別人之後動過就不碰），回錯誤訊息；null＝可倒。
+// 前梯守門：復原要把桌倒回「前梯待清」，前梯此刻必須還活著（沒 releasedAt、團沒結束）；
+// 若前梯的收斂是這一動自己造成的（settled 有對應項目）才由 settleUndoError／applySettleUndo 一起倒回，
+// 否則是之後別次操作收斂的 → 拒絕復原（不然留下指向已跑完梯次的孤兒待清桌）。回錯誤訊息；null＝可倒。
+function priorBatchUndoError(refs = [], settled = []) {
+  const seen = new Set()
+  for (const ref of refs) {
+    const key = `${ref.groupId}|${ref.batchId}`
+    if (seen.has(key)) continue
+    seen.add(key)
+    if (settled.some(e => e.ref.groupId === ref.groupId && e.ref.batchId === ref.batchId)) continue
+    const g = groupService.getById(ref.groupId)
+    const b = (g?.batches || []).find(x => x.id === ref.batchId)
+    if (!g || !b || ['completed', 'cancelled'].includes(g.status) || b.releasedAt) {
+      return '前一梯在這之後已清完或團單已結束，未復原'
+    }
+  }
+  return null
+}
+function settleUndoError(entries = []) {
+  for (const e of entries) {
+    const g = groupService.getById(e.ref.groupId)
+    const b = (g?.batches || []).find(x => x.id === e.ref.batchId)
+    if (!g || !b) return '前一梯的團單資料已變更，未復原'
+    if (e.batchReleased && !b.releasedAt) return '前一梯的完成狀態已被更動，未復原'
+    if (e.groupCompleted && g.status !== 'completed') return '前一梯所屬團單的狀態已被更動，未復原'
+  }
+  return null
+}
+function applySettleUndo(entries = []) {
+  for (const e of [...entries].reverse()) {
+    if (e.groupCompleted) {
+      const prev = e.prevGroupStatus
+      groupService.setStatus(e.ref.groupId, prev && !['completed', 'cancelled'].includes(prev) ? prev : 'arrived')
+    }
+    if (e.batchReleased) groupService.clearBatchReleased(e.ref.groupId, e.ref.batchId)
+  }
+}
+
+// === 團體整梯入座的 8 秒復原（B1）===
+// snap＝seatGroupBatch 回傳的 undo（只有整梯原本都是空桌時才有）。復原鐵律同 undoSeatBooking：
+//   - 團仍有效（未完成／未取消）、這一梯未清桌釋出
+//   - 每張桌都「仍是本梯用餐中」（currentRef 指向本團本梯、沒有散客 booking）才倒；任一張已離席／換桌／被別組接手
+//     → 整梯不動、安全失敗（不清別人的桌）
+//   - 桌倒回空桌；團狀態只在「入座前不是 arrived、且此刻沒有任何桌還連著這團」時寫回原狀態（別梯已在用餐就維持 arrived）
+// 不新增任何欄位（團單資料形狀不變）：只用既有的 tableService.clearTable 與 groupService.setStatus。
+export function undoSeatGroupBatch(snap = {}) {
+  const { groupId, batchId, tableNumbers = [], prevGroupStatus, displaced = [], settled = [] } = snap || {}
+  const group = groupId ? groupService.getById(groupId) : null
+  if (!group) return { ok: false, error: '團單不存在' }
+  if (['completed', 'cancelled'].includes(group.status)) return { ok: false, error: '此團狀態已被更動，無法復原' }
+  const batch = (group.batches || []).find(b => b.id === batchId)
+  if (!batch || batch.releasedAt) return { ok: false, error: '此梯狀態已被更動，無法復原' }
+  const nums = [...new Set(tableNumbers.map(String))]
+  if (!nums.length) return { ok: false, error: '此梯狀態已被更動，無法復原' }
+  // 入座後中間有加桌／換桌（梯次圈桌或此刻坐著本梯的桌和快照不一樣）→ 整梯不動、安全失敗：
+  // 只倒快照那幾張會留下半套（加的那桌還坐著、或換過去的新桌沒倒），店員改用「這桌離席」逐桌處理。
+  const sameSet = (a, b) => a.length === b.length && a.every(x => b.includes(x))
+  const batchNow = [...new Set((batch.tableNumbers || []).map(String))]
+  const seatedNow = [...new Set(tableService.listAll()
+    .filter(t => t.currentRef?.groupId === groupId && t.currentRef?.batchId === batchId && t.status === 'dining')
+    .map(t => String(t.number)))]
+  if (!sameSet(batchNow, nums) || seatedNow.some(n => !nums.includes(n))) {
+    const nowList = [...new Set([...batchNow, ...seatedNow])].sort()
+    return { ok: false, code: 'batch-tables-changed', currentTables: nowList,
+      error: `此梯入座後有加桌或換桌（目前 ${nowList.join('、') || '無桌'}），整梯未復原；請到桌上用「這桌離席」逐桌處理` }
+  }
+  const changed = nums.filter(n => {
+    const t = tableService.getByNumber(n)
+    return !t || t.status !== 'dining' || t.currentBookingId != null
+      || t.currentRef?.groupId !== groupId || t.currentRef?.batchId !== batchId
+  })
+  if (changed.length) return { ok: false, code: 'table-occupied', error: `${changed.join('、')} 已離席、換桌或被別組使用，無法復原` }
+  const settleErr = settleUndoError(settled) || priorBatchUndoError(displaced.map(d => d.ref), settled)
+  if (settleErr) return { ok: false, code: 'settle-changed', error: settleErr }
+  nums.forEach(n => {
+    const d = displaced.find(x => String(x.tableNumber) === n)
+    // 接走前梯待清桌的那幾張：倒回「前梯待清」（currentRef 回前梯、無入座時間）；其餘回空桌
+    if (d) tableService.setStatus(n, 'cleaning', { currentBookingId: null, currentRef: { ...d.ref }, seatedAt: null })
+    else tableService.clearTable(n)
+  })
+  applySettleUndo(settled)
+  const stillSeated = tableService.listAll().some(t => t.currentRef?.groupId === groupId)
+  if (prevGroupStatus && prevGroupStatus !== 'arrived' && group.status === 'arrived' && !stillSeated) {
+    groupService.setStatus(groupId, prevGroupStatus)
+  }
+  return { ok: true, tableNumbers: nums }
 }
 
 // 改派桌位：團體梯次某張桌被佔時，把該梯圈桌中的 fromTable 換成 toTable，並立即重試整梯入座。
@@ -1467,8 +1693,35 @@ export function reseatGroupBatchTable(groupId, batchId, fromTable, toTable) {
 
   groupService.swapBatchTable(groupId, batchId, fromTable, toTable)
   const seat = seatGroupBatch(groupId, batchId)
-  if (seat.ok) return { ok: true, seated: true, tableNumbers: seat.tableNumbers }
-  return { ok: true, seated: false, blocked: seat.blocked || [], error: seat.error }
+  // undo（給 undoReseatGroupBatchTable）：換掉的是哪張桌，以及這次順手整梯入座的復原快照（seatGroupBatch 有給才有）
+  const undo = { groupId, batchId, from: String(fromTable), to: String(toTable), seatUndo: seat.undo || null }
+  if (seat.ok) return { ok: true, seated: true, tableNumbers: seat.tableNumbers, undo }
+  return { ok: true, seated: false, blocked: seat.blocked || [], error: seat.error, undo }
+}
+
+// 改派桌位的復原：把圈桌換回原桌（to → from）；若那次改派順手整梯入座了，先倒回入座（undoSeatGroupBatch 自帶守門：
+// 任一張已離席／換桌／被別組接手就整梯不動）。沒入座的情況（其他桌仍被佔、只落了圈桌改派）：to 必須仍是沒人用的空桌、
+// 本梯也沒有任何桌已入座——否則不動。任何一項不符都不改圈桌，回 ok:false 與原因。
+export function undoReseatGroupBatchTable({ groupId, batchId, from, to, seatUndo = null } = {}) {
+  const group = groupId ? groupService.getById(groupId) : null
+  if (!group || ['completed', 'cancelled'].includes(group.status)) return { ok: false, error: '團單狀態已被更動，無法復原' }
+  const batch = (group.batches || []).find(b => b.id === batchId)
+  if (!batch || batch.releasedAt) return { ok: false, error: '此梯狀態已被更動，無法復原' }
+  const nums = (batch.tableNumbers || []).map(String)
+  if (!nums.includes(String(to)) || nums.includes(String(from))) return { ok: false, error: '此梯的圈桌之後又被調整過，未復原' }
+  if (seatUndo) {
+    const u = undoSeatGroupBatch(seatUndo)
+    if (!u.ok) return u
+  } else {
+    const t = tableService.getByNumber(to)
+    const free = t?.status === 'vacant' && t.currentBookingId == null && !t.currentRef
+    if (!free) return { ok: false, code: 'table-occupied', error: `${to} 已被使用，未復原` }
+    if (tableService.listAll().some(x => x.status === 'dining' && heldByGroupBatch(x, groupId, batchId))) {
+      return { ok: false, error: '此梯已有桌入座，未復原' }
+    }
+  }
+  groupService.swapBatchTable(groupId, batchId, to, from)
+  return { ok: true, from: String(from), to: String(to) }
 }
 
 // 這張桌此刻是否由某團某梯佔用（dining／cleaning 都算：離席後 currentRef 保留給接下梯）
@@ -1573,17 +1826,55 @@ export function releaseGroupBatch(groupId, batchId) {
   const batch = (group.batches || []).find(b => b.id === batchId)
   if (!batch) return { ok: false, error: '梯次不存在' }
   const cleared = []
+  const refs = []
   ;(batch.tableNumbers || []).forEach(n => {
     const t = tableService.getByNumber(n)
     if (t && t.status === 'cleaning' && heldByGroupBatch(t, groupId, batchId)) {
+      refs.push({ tableNumber: String(n), ref: { ...t.currentRef } })   // clearTable 會清掉 currentRef，復原只能靠動手前的快照
       tableService.clearTable(n)
       cleared.push(n)
     }
   })
   if (!cleared.length) return { ok: false, error: '此梯沒有待清桌可釋出' }
   const settled = settleBatchIfDone(groupId, batchId)
-  if (settled.groupCompleted) return { ok: true, cleared, batchReleased: true, groupCompleted: true }
-  return { ok: true, cleared, batchReleased: settled.batchReleased }
+  // snapshot（給 undoReleaseGroupBatch）：實際清掉的桌＋原 currentRef，以及這一動落的 releasedAt／自動結團
+  const snapshot = { groupId, batchId, tables: refs, batchReleased: settled.batchReleased, groupCompleted: settled.groupCompleted, prevGroupStatus: settled.prevGroupStatus }
+  if (settled.groupCompleted) return { ok: true, cleared, batchReleased: true, groupCompleted: true, snapshot }
+  return { ok: true, cleared, batchReleased: settled.batchReleased, snapshot }
+}
+
+// 整梯清桌釋出的復原：只倒回「這一動實際清掉」的桌，且每張桌必須「仍是空桌」才倒（清完幾秒內下一組很可能已坐下）；
+// 被佔走的進 failed、不動。倒回的桌回「待清＋原 currentRef」，這一動落的 releasedAt／自動結團一併倒回（只要有任何一張倒回，
+// 本梯就又有桌指向它，releasedAt 必須撤掉；全部都被佔走時什麼都不動）。
+// 團單要「沒被別人動過」才倒：自動結團的復原要求團仍是 completed；沒結團則團須仍在進行中；
+// 沒落 releasedAt 的情況下本梯若之後已被別次操作收斂，也不倒（同 undoClearGroupTable）。
+// 回傳 { ok, restored:[桌號], failed:[桌號], error? }；一張都沒倒回 → ok:false。
+export function undoReleaseGroupBatch({ groupId, batchId, tables = [], batchReleased = false, groupCompleted = false, prevGroupStatus } = {}) {
+  const group = groupId ? groupService.getById(groupId) : null
+  if (!group) return { ok: false, restored: [], failed: [], error: '團單不存在，未復原' }
+  if (groupCompleted ? group.status !== 'completed' : ['completed', 'cancelled'].includes(group.status)) {
+    return { ok: false, restored: [], failed: [], error: '團單狀態已變更，未復原' }
+  }
+  const batch = (group.batches || []).find(b => b.id === batchId)
+  if (!batch) return { ok: false, restored: [], failed: [], error: '梯次不存在，未復原' }
+  if (!batchReleased && batch.releasedAt) {
+    return { ok: false, restored: [], failed: [], error: `${batch.label || '此梯'}已全部清完，未復原` }
+  }
+  const restorable = []
+  const failed = []
+  ;(tables || []).forEach(({ tableNumber, ref }) => {
+    const t = tableService.getByNumber(tableNumber)
+    if (t && t.status === 'vacant' && t.currentBookingId == null && !t.currentRef) restorable.push({ tableNumber, ref })
+    else failed.push(tableNumber)
+  })
+  if (!restorable.length) {
+    return { ok: false, restored: [], failed, error: failed.length ? `${failed.join('、')} 已被下一組使用，未復原` : '沒有可復原的桌' }
+  }
+  restorable.forEach(({ tableNumber, ref }) => {
+    tableService.setStatus(tableNumber, 'cleaning', { currentBookingId: null, currentRef: { ...ref }, seatedAt: null })
+  })
+  applySettleUndo([{ ref: { groupId, batchId }, batchReleased, groupCompleted, prevGroupStatus }])
+  return { ok: true, restored: restorable.map(r => r.tableNumber), failed }
 }
 
 // 團體待清桌「只清此桌」（S3）：清成空桌，並做梯次收斂——清的是本梯最後一張桌 → 落 releasedAt；
@@ -1656,12 +1947,44 @@ export function seatNextBatchOnTable(tableNumber, groupId, batchId) {
   // 原梯（同團前梯或別團）在這桌被接走 → 入座後做收斂（同 seatGroupBatch 口徑）
   const prevRef = t.currentRef?.groupId && t.currentRef.batchId
     && !(t.currentRef.groupId === groupId && t.currentRef.batchId === batchId) ? { ...t.currentRef } : null
+  const wasCleaningGroupTable = t.status === 'cleaning' && !!prevRef && t.currentBookingId == null
   tableService.clearTable(tableNumber)
   tableService.seatTableForGroup(tableNumber, groupId, batchId)
   const group = groupService.getById(groupId)
   if (group && group.status !== 'arrived') groupService.setStatus(groupId, 'arrived')
-  const prevBatchReleased = prevRef ? settleBatchIfDone(prevRef.groupId, prevRef.batchId).batchReleased : false
-  return { ok: true, prevBatchReleased }
+  const prevSettle = prevRef ? settleBatchIfDone(prevRef.groupId, prevRef.batchId) : null
+  const prevBatchReleased = !!prevSettle?.batchReleased
+  // 復原快照：只有「接走的是團體待清桌」才給（桌回待清＋前梯 currentRef；前梯因此落的 releasedAt／結團一併倒回）
+  const undo = wasCleaningGroupTable ? {
+    tableNumber: String(tableNumber), groupId, batchId, prevRef, prevGroupStatus: group0.status,
+    settled: prevBatchReleased ? [{ ref: prevRef, ...prevSettle }] : [],
+  } : null
+  return undo ? { ok: true, prevBatchReleased, undo } : { ok: true, prevBatchReleased }
+}
+
+// 「清桌＋接下一梯入座」的復原：桌必須「仍是本梯用餐中」（沒離席、沒換桌、沒被別組接手）才倒回待清＋前梯 currentRef；
+// 前梯因這一動落的 releasedAt／自動結團要「仍在」才倒（別人之後動過就整個不動）；團狀態只在「入座前不是 arrived、
+// 且此刻沒有任何桌還連著這團」時寫回原狀態。任何一項不符 → 整個不動、安全失敗。
+export function undoSeatNextBatchOnTable({ tableNumber, groupId, batchId, prevRef, prevGroupStatus, settled = [] } = {}) {
+  const t = tableNumber != null ? tableService.getByNumber(tableNumber) : null
+  if (!t) return { ok: false, error: '桌位不存在' }
+  const group = groupId ? groupService.getById(groupId) : null
+  if (!group || ['completed', 'cancelled'].includes(group.status)) return { ok: false, error: '團單狀態已被更動，無法復原' }
+  const batch = (group.batches || []).find(b => b.id === batchId)
+  if (!batch || batch.releasedAt) return { ok: false, error: '此梯狀態已被更動，無法復原' }
+  if (t.status !== 'dining' || t.currentBookingId != null || t.currentRef?.groupId !== groupId || t.currentRef?.batchId !== batchId) {
+    return { ok: false, code: 'table-occupied', error: `${tableNumber} 已離席、換桌或被別組使用，未復原` }
+  }
+  if (!prevRef?.groupId || !prevRef.batchId) return { ok: false, error: '缺少前一梯資料，無法復原' }
+  const settleErr = settleUndoError(settled) || priorBatchUndoError([prevRef], settled)
+  if (settleErr) return { ok: false, code: 'settle-changed', error: settleErr }
+  tableService.setStatus(tableNumber, 'cleaning', { currentBookingId: null, currentRef: { ...prevRef }, seatedAt: null })
+  applySettleUndo(settled)
+  const stillSeated = tableService.listAll().some(x => x.currentRef?.groupId === groupId)
+  if (prevGroupStatus && prevGroupStatus !== 'arrived' && groupService.getById(groupId)?.status === 'arrived' && !stillSeated) {
+    groupService.setStatus(groupId, prevGroupStatus)
+  }
+  return { ok: true, tableNumber: String(tableNumber) }
 }
 
 // 團體換桌／加桌的目標桌守門（S6/S7 共用，至少與 reseatGroupBatchTable 同等）：
@@ -1721,6 +2044,7 @@ export function moveGroupTable(fromTable, toTable, expected = {}) {
   if (r.error) return { ok: false, error: r.error }
   const err = groupTargetError(r.group, r.batch, toTable)
   if (err) return { ok: false, error: err }
+  const claims = tableClaimsNow(fromTable, groupId)   // 復原守門：原桌「換桌當下」已有的預配／別團圈桌才算原狀
   tableService.setStatus(String(toTable), 'dining', {
     currentBookingId: null,
     currentRef: { type: 'group', groupId, batchId },
@@ -1732,7 +2056,54 @@ export function moveGroupTable(fromTable, toTable, expected = {}) {
   } else {
     groupService.addBatchTable(groupId, batchId, toTable)   // 圈桌與桌況不一致的舊資料：至少把新桌補進圈桌
   }
-  return { ok: true, from: String(fromTable), to: String(toTable) }
+  return { ok: true, from: String(fromTable), to: String(toTable), undo: { groupId, batchId, from: String(fromTable), to: String(toTable), claims } }
+}
+
+// 某桌「現在」的預配與別團圈桌（團體換桌復原的守門快照）：回 { bookings:[id], groups:[groupId] }。
+// 預配＝時段與「現在入座」佔用區間重疊的他筆有效訂位；別團圈桌＝今日其他未釋出梯次圈了這張桌。
+function tableClaimsNow(tableNumber, groupId) {
+  const settings = getSettings()
+  const date = todayStr()
+  const window = assignmentWindow({ mode: 'now' }, settings)
+  const bookings = preassignConflicts(bookingService.listAll(), tableNumber, { date, window }, settings)
+    .filter(c => c.overlaps).map(c => String(c.booking.id))
+  const groups = groupService.listActiveByDate(date)
+    .filter(g => g.id !== groupId && (g.batches || []).some(b => !b.releasedAt && (b.tableNumbers || []).map(String).includes(String(tableNumber))))
+    .map(g => String(g.id))
+  return { bookings, groups }
+}
+
+// 團體換桌的復原：把 to（本梯用餐中）搬回 from。★ 與反向呼叫 moveGroupTable 不同：from 本來就是這一梯的桌，
+// 不能套 groupTargetError（兩梯共用圈桌時會被「已圈給本團第二梯」擋下；原桌有預配也是原狀）。
+// 只守：本梯未釋出、圈桌仍是換桌後的樣子（含 to、不含 from）、to 仍是本梯用餐中、from 仍是沒人用的空桌且今日可用。
+export function undoMoveGroupTable({ groupId, batchId, from, to, claims = null } = {}) {
+  const r = seatedGroupBatchOf(groupId, batchId)
+  if (r.error) return { ok: false, error: r.error }
+  const nums = (r.batch.tableNumbers || []).map(String)
+  if (!nums.includes(String(to)) || nums.includes(String(from))) return { ok: false, error: '此梯的圈桌之後又被調整過，未復原' }
+  const t = tableService.getByNumber(to)
+  if (!t || t.status !== 'dining' || t.currentBookingId != null || !heldByGroupBatch(t, groupId, batchId)) {
+    return { ok: false, code: 'table-occupied', error: `${to} 已離席、換桌或被別組使用，未復原` }
+  }
+  const f = tableService.getByNumber(from)
+  if (!f) return { ok: false, error: '桌位不存在' }
+  if (f.status !== 'vacant' || f.currentBookingId != null || f.currentRef) {
+    return { ok: false, code: 'table-occupied', error: `${from} 已被別組使用（${statusZh(f.status)}），未復原` }
+  }
+  if (!tableUsableToday(f)) return { ok: false, error: outOfServiceError(from) }
+  // 換桌之後才出現的預配（時段重疊）或別團圈桌 → 倒回去會壓到別人，拒絕；換桌當下就有的是原狀（claims 快照）
+  if (claims) {
+    const now = tableClaimsNow(from, groupId)
+    const newBooking = now.bookings.some(id => !claims.bookings.includes(id))
+    const newGroup = now.groups.some(id => !claims.groups.includes(id))
+    if (newBooking || newGroup) return { ok: false, code: 'new-claim', error: `${from} 換桌後已被排給別組（${newGroup ? '別團保留' : '他筆預配'}），未復原` }
+  }
+  tableService.setStatus(String(from), 'dining', {
+    currentBookingId: null, currentRef: { type: 'group', groupId, batchId }, seatedAt: t.seatedAt || new Date().toISOString(),
+  })
+  tableService.clearTable(String(to))
+  groupService.swapBatchTable(groupId, batchId, to, from)
+  return { ok: true, from: String(from), to: String(to) }
 }
 
 // 團體臨時加桌（S7）：已入座的梯次（至少一張桌用餐中）追加一張空桌，立即 dining（入座時間＝現在）指向該梯。
@@ -1747,6 +2118,23 @@ export function addGroupBatchTable(groupId, batchId, tableNumber) {
   groupService.addBatchTable(groupId, batchId, tableNumber)
   tableService.seatTableForGroup(String(tableNumber), groupId, batchId)
   return { ok: true, tableNumber: String(tableNumber) }
+}
+
+// 團體臨時加桌的復原：加進去的那張桌必須「仍是本梯用餐中」（沒離席、沒換桌、沒被別組接手）才撤——
+// 桌回空桌、從梯次圈桌拿掉；否則不動、安全失敗。
+export function undoAddGroupBatchTable(groupId, batchId, tableNumber) {
+  const r = seatedGroupBatchOf(groupId, batchId)
+  if (r.error) return { ok: false, error: r.error }
+  const num = String(tableNumber)
+  const t = tableService.getByNumber(num)
+  if (!t || t.status !== 'dining' || t.currentBookingId != null || !heldByGroupBatch(t, groupId, batchId)) {
+    return { ok: false, code: 'table-occupied', error: `${num} 已離席、換桌或被別組使用，未復原` }
+  }
+  const nums = (r.batch.tableNumbers || []).map(String)
+  if (!nums.includes(num)) return { ok: false, error: '此梯的圈桌之後又被調整過，未復原' }
+  tableService.clearTable(num)
+  groupService.setBatchTables(groupId, batchId, nums.filter(n => n !== num))
+  return { ok: true, tableNumber: num }
 }
 
 // 團體整團完成：清空所有 currentRef 指向此團的桌、團 status→completed。

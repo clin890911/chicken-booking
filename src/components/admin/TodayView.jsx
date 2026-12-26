@@ -88,7 +88,7 @@ export default function TodayView({ onAssignTable, onOpenGroup, onMoveTable, onO
   const slotPeakGuests = useMemo(() => {
     let peak = 0
     entries.forEach(e => {
-      const g = e.bookings.reduce((s, b) => s + Number(b.guests || 0), 0)
+      const g = e.bookings.reduce((s, b) => s + (b.status === 'cancelled' ? 0 : Number(b.guests || 0)), 0)
         + e.groupBatches.reduce((s, x) => s + (Number(x.batch?.guests) || 0), 0)
       if (g > peak) peak = g
     })
@@ -253,7 +253,9 @@ export default function TodayView({ onAssignTable, onOpenGroup, onMoveTable, onO
         )
       ) : (
         entries.map(({ slot, bookings: list, groupBatches }) => {
-          const walkinGuests = list.reduce((s, b) => s + Number(b.guests || 0), 0)
+          // 搜尋時會列出已取消的卡片，但組數／人數不算它
+          const live = list.filter(b => b.status !== 'cancelled')
+          const walkinGuests = live.reduce((s, b) => s + Number(b.guests || 0), 0)
           const groupGuests = groupBatches.reduce((s, x) => s + (Number(x.batch?.guests) || 0), 0)
           // 接近滿：達當日尖峰且絕對人數 ≥ 8（合理門檻，避免冷門日誤報）
           const nearFull = slotPeakGuests >= 8 && (walkinGuests + groupGuests) >= slotPeakGuests
@@ -272,10 +274,10 @@ export default function TodayView({ onAssignTable, onOpenGroup, onMoveTable, onO
                   {groupBatches.length} 梯 / {groupGuests} 位
                 </span>
               )}
-              {list.length > 0 && (
+              {live.length > 0 && (
                 <span className={`text-sm font-bold px-2.5 py-1 rounded-full tabular-nums whitespace-nowrap
                   ${nearFull ? 'bg-chicken-red/10 text-chicken-red' : 'bg-chicken-brown/10 text-chicken-brown/80'}`}>
-                  {list.length} 組 / {walkinGuests} 位
+                  {live.length} 組 / {walkinGuests} 位
                 </span>
               )}
             </div>

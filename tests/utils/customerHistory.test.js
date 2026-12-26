@@ -25,3 +25,22 @@ describe('customerBookings 顧客來訪記錄', () => {
     expect(customerBookings(null, '0912345678')).toEqual([])
   })
 })
+
+describe('mergeCustomerHistory（本機＋雲端 bookingsByPhone）', () => {
+  it('依 id 去重、本機優先、雲端電話格式不同也保留、新到舊', async () => {
+    const { mergeCustomerHistory } = await import('../../src/utils/customerHistory')
+    const local = [
+      { id: 'a', phone: '0912-345-678', date: '2026-12-10', timeSlot: '12:00', status: 'arrived' },
+      { id: 'x', phone: '0999000000', date: '2026-12-11', timeSlot: '12:00' }, // 別人
+    ]
+    const remote = [
+      { id: 'a', phone: '0912345678', date: '2026-12-10', timeSlot: '12:00', status: 'confirmed' },
+      { id: 'old', phone: '0912 345 678', date: '2026-01-05', timeSlot: '18:00' },
+      { id: 'older', date: '2025-12-01', timeSlot: '12:00' }, // 投影後沒有電話欄位也算（後端已依電話查）
+    ]
+    const out = mergeCustomerHistory(local, remote, '0912345678')
+    expect(out.map(b => b.id)).toEqual(['a', 'old', 'older'])
+    expect(out[0].status).toBe('arrived')
+    expect(mergeCustomerHistory(local, remote, '')).toEqual([])
+  })
+})

@@ -113,7 +113,7 @@ describe('OperationsView × 內嵌新增今日訂位', () => {
     const b = {id:'P',name:'未到測試',guests:4,date:'2026-09-19',timeSlot:'13:30',status:'confirmed',assignedTableId:'106'}
     act(() => root.render(<OperationsView pendingMove={{booking:b,seq:1}}/>))
     expect(container.querySelector('input[aria-label="電話"]').closest('[hidden]')).toBeTruthy()
-    click(byText('取消並返回'))
+    click(byText('取消'))
     expect(container.querySelector('input[aria-label="電話"]').value).toBe('0911222333')
     expect(container.querySelector('input[placeholder="例：靠窗、慶生、過敏"]').value).toBe('靠窗測試')
     expect(byText('林').getAttribute('aria-pressed')).toBe('true')
@@ -179,7 +179,7 @@ describe('OperationsView × 內嵌新增今日訂位', () => {
     click(byLabel('王'))
     click(byLabel('來源：現場'))
     const confirmBtn = byStart('確認新增')
-    expect(confirmBtn.textContent).toBe('確認新增 · 15:00 · 2 位 · 預配 107')
+    expect(confirmBtn.textContent).toBe('確認新增 · 15:00 · 2 位 · 預配 107 · 沒留電話')
     click(confirmBtn)
 
     expect(ctx.addBooking).toHaveBeenCalledWith(expect.objectContaining({

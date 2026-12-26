@@ -6,18 +6,19 @@
 import { INITIAL_TABLES, tableDims } from '../data/tables'
 import { normalizeOutage, isTableOutOnDate } from '../utils/tableAvailability'
 import { todayStr } from '../utils/timeSlots'
+import * as localStore from './localStore'
 
 const STORAGE_KEY = 'chicken_tables_v3'   // v3: 改為「雞王座號圖」桌號（101–113 / 201–267）
 const LEGACY_KEYS = ['chicken_tables_v2', 'chicken_tables_v1']
 
 function read() {
   try {
-    const raw = localStorage.getItem(STORAGE_KEY)
+    const raw = localStore.getItem(STORAGE_KEY)
     if (!raw) {
       // 第一次載入（或升級到新桌號圖）：寫入新版預設
-      localStorage.setItem(STORAGE_KEY, JSON.stringify(INITIAL_TABLES))
+      localStore.setItem(STORAGE_KEY, JSON.stringify(INITIAL_TABLES))
       // 清掉舊版桌號（A1–B19），避免與新桌號（101–267）混淆
-      try { LEGACY_KEYS.forEach(k => localStorage.removeItem(k)) } catch {}
+      try { LEGACY_KEYS.forEach(k => localStore.removeItem(k)) } catch {}
       return INITIAL_TABLES.slice()
     }
     const parsed = JSON.parse(raw)
@@ -42,7 +43,7 @@ function read() {
 }
 
 function write(list) {
-  localStorage.setItem(STORAGE_KEY, JSON.stringify(list))
+  localStore.setItem(STORAGE_KEY, JSON.stringify(list))
 }
 
 function patchOne(number, patch) {

@@ -1,26 +1,32 @@
-import { useHandoff } from '../../../contexts/HandoffContext'
 import { useState, useEffect } from 'react'
 import { Modal, Input, Select } from '../../ui'
 import { useToast, useConfirm } from '../../ui/Toast'
 import { useBooking } from '../../../contexts/BookingContext'
 import { useAuth } from '../../../contexts/AuthContext'
 import TableCandidatePanel from './TableCandidatePanel'
-import { cancelWithUndo } from '../../../utils/bookingActions'
-import { toastCheckoutWithUndo, clearTablesWithUndo } from '../../../utils/tableUndo'
+import { cancelWithUndo, revertArrivalWithUndo } from '../../../utils/bookingActions'
+import { toastCheckoutWithUndo, toastFinalizeWithUndo, clearTablesWithUndo, undoLabel } from '../../../utils/tableUndo'
+import { seatedText, seatedTablesOf, toastSeatUndo } from '../../../utils/seatFeedback'
+import { seatedMinutes, seatedElapsedLabel } from '../../../utils/diningStage'
 import GroupTableSection from './GroupTableSection'
 import { STATUS_ZH as STATUS_LABELS, diningTablePresentation } from '../../../utils/tableStatus'
 import { isTableOutOnDate, normalizeOutage, outageLabel } from '../../../utils/tableAvailability'
 import { todayStr } from '../../../utils/timeSlots'
 import { STATUS_COLOR } from './statusColors'
 import { preassignConflicts, assignmentWindow, squeezeSeats } from '../../../utils/capacity'
-import { releaseOverlappingPreassigns, conflictLine } from '../../../utils/preassignOverride'
+import { releaseOverlappingPreassigns, conflictLine, restoreReleasedPreassigns, restoreNote } from '../../../utils/preassignOverride'
 import { seatingPerms } from '../../../utils/seatingPerms'
-import { toastSeatedWithUndo, seatAfterArriveConfirm } from '../../../utils/arriveSeat'
+import { toastSeatedWithUndo, seatAfterArriveConfirm, arriveActionFor } from '../../../utils/arriveSeat'
+import { isPreassignArriveEligible } from './FloorMap'
 import { splitSuffix } from '../../../utils/partySplit'
 import { formatPhone } from '../../../utils/phoneFormat'
 import EditBookingModal from '../../booking/EditBookingModal'
+import BookingNote from '../../booking/BookingNote'
 import { X } from 'lucide-react'
 import GlyphText from '../../ui/GlyphText'
+import RiskAck, { RISK_ACK_TEXT } from '../ops/RiskAck'
+import { SEAT_PRIMARY, SEAT_SECONDARY } from '../ops/seatButtons'
+import { isQuickFixMove, canRevertArrival } from '../../../services/seatingService'
 
 // 點桌位後彈出的詳情 + 操作面板
 // 設計重點：操作不超過 2 下 tap，按鈕語意明確、避免誤觸
@@ -30,6 +36,14 @@ import GlyphText from '../../ui/GlyphText'
 const STATUS_PILL_BG = Object.fromEntries(
   Object.entries(STATUS_COLOR).map(([status, c]) => [status, c.badge])
 )
+
+// 用餐中桌的主鈕（C 包 #13）：入座未滿 5 分鐘＝多半是坐錯桌要換，主鈕是「換桌」、「客人已離席」降為次要；
+// 滿 5 分鐘照舊「客人已離席」為主。5 分鐘與改桌「原桌直接回空桌」同一支 isQuickFixMove（seatingService.QUICK_FIX_MOVE_MS），
+// 兩邊永遠同一條線：抽屜叫你換桌的那段時間，換過去原桌也正好會直接變回空桌。
+// 沒有換桌入口（onStartMove 未給）時一律離席為主。
+export function diningPrimaryAction(table, { canMove = true, now = new Date() } = {}) {
+  return canMove && isQuickFixMove(table, now) ? 'move' : 'checkout'
+}
 
 // 孤兒桌：桌況說「已預訂／用餐中」卻找不到對應訂位（訂位被刪掉或資料清理過），也不是團體桌。
 // ★ 為什麼要特別處理：下方所有動作鈕的渲染條件都要 booking（reserved/dining 兩段），孤兒桌會讓
@@ -45,9 +59,6 @@ function fmtTime(d) {
   const t = new Date(d)
   return `${String(t.getHours()).padStart(2, '0')}:${String(t.getMinutes()).padStart(2, '0')}`
 }
-function diffMin(d) {
-  return Math.floor((Date.now() - new Date(d).getTime()) / 60000)
-}
 // YYYY-MM-DD 往後加 n 天（本地時區安全：以中午起算避免 DST/時區邊界）
 function addDaysStr(dateStr, n) {
   const d = new Date(`${dateStr}T12:00:00`)
@@ -55,14 +66,13 @@ function addDaysStr(dateStr, n) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`
 }
 
-export default function TableDrawer({ table: storedTable, booking, preassign, groupHold, onClose, onStartMove, onReseatBatch, onGroupMove, onGroupAdd, onWaitlistSeated, mode }) {
-  const handoff=useHandoff()
+export default function TableDrawer({ table: storedTable, booking, preassign, groupHold, onClose, onStartMove, onArriveReseat = null, onReseatBatch, onGroupMove, onGroupAdd, onWaitlistSeated, mode }) {
   const { can } = useAuth()
   const toast = useToast()
   const confirmDialog = useConfirm()
   const {
-    blockTable, unblockTable, walkInSeat,
-    assignBookingToTable, seatBooking, undoSeatBooking, reseatBookingTables, checkoutBooking, undoCheckoutBooking, finalizeBooking, clearTable, undoClearTable, cancelBooking, undoCancelBooking,
+    blockTable, unblockTable, walkInSeat, undoWalkInSeat, restoreOverriddenAssignment,
+    seatBooking, undoSeatBooking, revertArrival, undoRevertArrival, checkoutBooking, undoCheckoutBooking, finalizeBooking, clearTable, undoClearTable, cancelBooking, undoCancelBooking,
     setTableOutage, clearTableOutage, releaseOverriddenAssignment,
     settings, groupReservations, bookings, tables,
   } = useBooking()
@@ -129,14 +139,40 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
     if (!walkInForm.guests || walkInForm.guests < 1) return toast.error('請填人數')
     // 姓名選填：空白交給 walkInSeat 補「散客」（與現場帶位面板同口徑，不逼店員打字）
     const overridden = nowConflicts()
-    if (overridden.some(c => c.willRelease) && !walkInOverride) return toast.warning('請先勾選「我知道，仍要帶這桌」')
+    if (overridden.some(c => c.willRelease) && !walkInOverride) return toast.warning(`請先勾選「${RISK_ACK_TEXT}」`)
     const r = walkInSeat(table.number, { ...walkInForm, name: walkInForm.name.trim() })
     if (!r.ok) return toast.error('入座失敗：' + r.error)
-    releaseOverlappingPreassigns(overridden, { releaseOverriddenAssignment, toast })
-    toast.success(`${r.booking.name} 已入座 ${table.number}`)
+    const releasedPreassigns = releaseOverlappingPreassigns(overridden, { releaseOverriddenAssignment, toast })
+    // B1：與現場帶位同一套回饋＋8 秒復原（undoWalkInSeat：只清仍由本筆用餐中的桌；桌已被別組坐走就安全失敗、不搶桌）。
+    // 這筆是入座自己建的散客單 → 有刪除權直接刪、沒有就退回取消（同帶位面板的 undoLastSeat）。
+    const seated = r.booking
+    const n = String(table.number)
+    toastSeatUndo(toast, seatedText({ name: seated.name, guests: seated.guests, tables: [n] }), {
+      ariaLabel: undoLabel.walkInSeat([n]),
+      onUndo: () => {
+        const u = undoWalkInSeat(seated.id, { remove: can('booking.delete') })
+        if (!u?.ok) return toast.error('復原失敗：' + (u?.error || '未知錯誤'))
+        const note = restoreNote(restoreReleasedPreassigns(releasedPreassigns, { restoreOverriddenAssignment }))
+        toast.info(`已復原：${n} 回到空桌${note}`)
+      },
+    })
     setShowWalkIn(false)
     onClose?.()
   }
+
+  // 預配到這張桌、但這組的桌此刻被別組佔（arriveSeat.arriveActionFor＝'reseat'，與報到列／今日卡同一支判斷）：
+  // 抽屜直接給「到了 · 換桌入座」，不給「客人到了」→ 確認框 → 入座失敗（A4）。
+  //   preassign（空桌上的預配，大組副桌被佔時）＋ 這張桌被別組佔用時、預配到這張桌的今日待到訂位
+  //   只列「到了」時間窗內（訂位前後 60 分，與報到列同一支 isPreassignArriveEligible）：晚場的預配不在這裡給「到了」
+  const preassignReseat = !!(preassign && onArriveReseat && arriveActionFor(preassign, tables) === 'reseat')
+  const nowMs = Date.now()
+  const takenPreassigns = (onArriveReseat && table.status !== 'vacant')
+    ? (bookings || []).filter(b => b.date === today && ['confirmed', 'pending'].includes(b.status)
+      && b.id !== table.currentBookingId
+      && [b.assignedTableId, ...(b.extraTableIds || [])].filter(Boolean).map(String).includes(String(table.number))
+      && isPreassignArriveEligible((tables || []).find(t => String(t.number) === String(b.assignedTableId)), b, nowMs)
+      && arriveActionFor(b, tables) === 'reseat')
+    : []
 
   // 入座前的預留確認與今日訂位卡／訂位詳情同一套（seatAfterArriveConfirm：時段重疊的他筆預配、今日團保才確認）
   const afterArriveConfirm = (b, proceed) => seatAfterArriveConfirm(b, { confirm: confirmDialog, bookings, groupReservations, tables, settings, now: new Date() }, proceed)
@@ -152,8 +188,8 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
         }
         return toast.error(r.error)
       }
-      // 5 秒復原：與報到列／今日訂位卡共用（booking 與桌一起倒、被別組佔走不搶）
-      toastSeatedWithUndo(r, { message: `${booking.name} 已入座 ${(r.tableNumbers || [table.number]).join('、')}`, name: booking.name, undoSeatBooking, toast })
+      // 8 秒復原：與報到列／今日訂位卡共用（booking 與桌一起倒、被別組佔走不搶）
+      toastSeatedWithUndo(r, { message: seatedText({ name: booking.name, guests: booking.guests, tables: seatedTablesOf(r, booking, table.number) }), name: booking.name, undoSeatBooking, toast })
     })
   }
 
@@ -162,19 +198,14 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
   const handleSeatPreassigned = () => {
     if (!preassign) return
     return afterArriveConfirm(preassign, () => {
-      // 併桌預配（主桌＋副桌）不可走單桌指派：assignTable 會重設 extraTableIds，副桌就掉了。
-      // 直接 seatBooking → seatBookingAllTables 整組守門入座。
-      const isComboPreassign = (preassign.extraTableIds || []).filter(Boolean).length > 0
-      const r1 = isComboPreassign ? { ok: true } : assignBookingToTable(preassign.id, table.number)
-      if (!r1.ok) return toast.error('入座失敗：' + r1.error)
+      // 預配的桌此刻是空桌 → seatBooking 直接入座（守門：空桌或本筆持有；大組自動走 seatBookingAllTables 整組守門）。
+      // 不再先 assignBookingToTable 鎖桌再入座：那條在「鎖成功、入座失敗」時會留下「已指派但入座失敗」的半套狀態
+      // （桌被鎖成 reserved、訂位卻沒入座）。直接入座要嘛整組成功、要嘛什麼都沒動。
+      // 併桌預配也不可走單桌指派（assignTable 會重設 extraTableIds，副桌就掉了）。
       const r2 = seatBooking(preassign.id)
-      if (!r2.ok) {
-        if (isComboPreassign) return toast.error('入座失敗：' + r2.error)
-        toast.warning(`已指派但入座失敗：${r2.error}`); onClose?.(); return
-      }
-      // 復原：桌倒回空桌、訂位回待到（單桌時入座前剛鎖給本筆，快照記為 reserved → 改倒回空桌，保留原本的預配語意）
-      const undo = isComboPreassign ? r2.undo : { ...r2.undo, restore: Object.fromEntries((r2.undo?.tableNumbers || []).map(n => [n, 'vacant'])) }
-      toastSeatedWithUndo({ ...r2, undo }, { message: `${preassign.name}（${preassign.guests} 位）入座 ${(r2.tableNumbers || [table.number]).join('、')}`, name: preassign.name, undoSeatBooking, toast })
+      if (!r2.ok) return toast.error('入座失敗：' + r2.error)
+      // 復原：入座前桌是空桌 → 快照本來就記 vacant；訂位回待到、保留預配（undoSeatBooking 不動桌號）
+      toastSeatedWithUndo(r2, { message: seatedText({ name: preassign.name, guests: preassign.guests, tables: seatedTablesOf(r2, preassign, table.number) }), name: preassign.name, undoSeatBooking, toast })
       onClose?.()
     })
   }
@@ -185,22 +216,16 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
     : []
   const isCombo = bookingTables.length > 1
 
-  const minutesSeated = () => table.seatedAt
-    ? Math.floor((Date.now() - new Date(table.seatedAt).getTime()) / 60000)
-    : 0
+  // 已用餐分鐘一律走 diningStage.seatedMinutes（夾 0：多台 iPad 時鐘差幾秒時不會算出「-1 分」）
+  const minutesSeated = () => table.seatedAt ? seatedMinutes(table.seatedAt) : 0
   const diningDuration = Number(settings.diningDurationMin) || 90
   const cleanupBuffer = Number(settings.cleanupBufferMin) || 10
   const bufferLimit = diningDuration + cleanupBuffer
   const lateThreshold = Math.max(0, diningDuration - 30)
 
-  const handleCheckout = async () => {
+  // 離席／一鍵釋出：不跳確認框（尖峰誤確認比誤按便宜）——按下立刻做，toast 帶 8 秒「復原」。
+  const handleCheckout = () => {
     if (!booking) return
-    const ok = await confirmDialog(
-      isCombo
-        ? `客人已離席？將同時把併桌的 ${bookingTables.length} 張桌（${bookingTables.join('、')}）一起進入「等待清桌」。`
-        : '客人已離席？桌位將進入「等待清桌」狀態',
-      { title: '客人已離席', confirmLabel: '已離席' })
-    if (!ok) return
     const min = minutesSeated()
     const checkedOut = booking
     const r = checkoutBooking(checkedOut.id)
@@ -213,29 +238,25 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
     })
   }
 
-  // 一鍵釋出：已離席 + 清桌完成（跳過待清桌）
-  const handleFinalize = async () => {
+  // 一鍵釋出：已離席 + 清桌完成（跳過待清桌）。復原與「復原離席」同一支（undoCheckoutBooking，快照由 finalizeBooking 帶回）：
+  // 整組桌（含併桌副桌）仍是空桌才倒回用餐中並保留原入座時間；被下一組坐走的安全失敗、不搶。
+  const handleFinalize = () => {
     if (!booking) return
-    const ok = await confirmDialog(
-      isCombo
-        ? `客人已離席且桌面已清理乾淨？將立即釋出併桌的 ${bookingTables.length} 張桌（${bookingTables.join('、')}）。`
-        : '客人已離席且桌面已清理乾淨？桌位將立即可給下一組使用。',
-      { title: '一鍵釋出桌位', confirmLabel: '已離席+清桌' })
-    if (!ok) return
     const min = minutesSeated()
     const releasedBooking = booking
     const releasedTables = bookingTables.length ? bookingTables : [table.number]
     const r = finalizeBooking(releasedBooking.id)
     if (!r.ok) return toast.error(r.error)
-    // 復原窗口：把整組桌（含併桌額外桌）還原為釋出前（重新入座 → dining）
-    toast.action(`${releasedBooking.name} 已離席且 ${releasedTables.join('、')} 已釋出（用餐 ${min} 分）`,
-      { label: '↩ 復原', onClick: () => {
-        const back = reseatBookingTables(releasedBooking.id)
-        if (back.ok) toast.success(`已復原 ${releasedBooking.name} 至 ${releasedTables.join('、')}`)
-        else toast.error('無法復原：' + back.error)
-      } },
-      { duration: 8000 })
+    toastFinalizeWithUndo(r, {
+      message: `${releasedBooking.name} 已離席且 ${releasedTables.join('、')} 已釋出（用餐 ${min} 分）`,
+      name: releasedBooking.name, undoCheckoutBooking, toast,
+    })
     onClose?.()
+  }
+
+  // 按錯「到了」（8 秒復原已過）：改回待到，桌保留給這組；離席／釋出都不對——客人根本還沒來。
+  const handleRevertArrival = () => {
+    if (revertArrivalWithUndo(booking, { revertArrival, undoRevertArrival, toast })) onClose?.()
   }
 
   const handleClear = () => {
@@ -345,6 +366,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
             <div className="flex justify-between"><span className="text-chicken-brown/60">客人</span><span className="font-bold">{booking.name}</span></div>
             <div className="flex justify-between"><span className="text-chicken-brown/60">電話</span><span className="tabular-nums">{formatPhone(booking.phone)}</span></div>
             <div className="flex justify-between"><span className="text-chicken-brown/60">人數</span><span>{booking.guests} 位{splitSuffix(booking)}</span></div>
+            <BookingNote booking={booking} full />
             {isCombo && (
               <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs font-bold text-amber-800">
                 併桌（{bookingTables.length} 桌）：{bookingTables.join(' + ')}
@@ -356,7 +378,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
             )}
             {displayStatus === 'dining' && (table.seatedAt || booking.actualArrivalTime) && (() => {
               const seatedAt = table.seatedAt || booking.actualArrivalTime
-              const m = diffMin(seatedAt)
+              const m = seatedMinutes(seatedAt)
               const stage = m >= bufferLimit ? 'buffer-overtime' : m >= diningDuration ? 'overtime' : m >= lateThreshold ? 'late' : 'normal'
               return (
                 <>
@@ -371,7 +393,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
                       : 'bg-chicken-cream text-chicken-brown'}`}>
                     <span className="text-xs font-bold">已用餐</span>
                     <span className="text-2xl font-bold tabular-nums">
-                      {m} <span className="text-sm">分</span>
+                      {m < 1 ? <span className="text-lg">{seatedElapsedLabel(seatedAt)}</span> : <>{m} <span className="text-sm">分</span></>}
                     </span>
                   </div>
                   {stage === 'late' && (
@@ -392,11 +414,6 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
                 </>
               )
             })()}
-            {booking.notes?.text && (
-              <div className="mt-2 px-3 py-2 bg-chicken-cream rounded-lg text-xs text-chicken-brown italic">
-                「{booking.notes.text}」
-              </div>
-            )}
             <div className="flex flex-wrap gap-1.5 mt-2">
               {booking.notes?.pet && <span className="text-[11px] bg-chicken-yellow/15 text-chicken-yellow px-2 py-0.5 rounded-full">寵物</span>}
               {booking.notes?.child && <span className="text-[11px] bg-chicken-green/15 text-chicken-green px-2 py-0.5 rounded-full">兒童</span>}
@@ -451,26 +468,50 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
           // 配色跟著地圖走：預配桌 2026-08 起在桌況圖上是藍色虛線（PREASSIGN_COLOR），
           // 抽屜再用橘色會變成同一件事兩種顏色，店員得各記一套。
           <div className="px-3 py-2 bg-blue-50 border border-dashed border-blue-300 rounded-lg text-xs">
-            <span className="font-bold text-blue-800">已預配：</span>
-            <span className="text-blue-800/90">排位規劃已預先配給 {preassign.name}（{preassign.guests} 位{preassign.timeSlot ? ` · ${preassign.timeSlot}` : ''}）</span>
-            {/* 依動作分開講（重驗 verify-2 問題 A）：入座＝從現在坐到用完；預訂＝從現在鎖桌到「那組」用完，
-                結果取決於是哪一組 → 由候選名單每顆「預訂」鈕自己標明會不會解除，不在這裡替它下結論。 */}
+            <span className="font-bold text-blue-800">預配給 {preassign.name} · {preassign.guests} 位{preassign.timeSlot ? ` · ${preassign.timeSlot}` : ''}</span>
+            <BookingNote booking={preassign} full className="mt-1.5" />
+            {/* 店主 2026-11-29：說明太長。只留一句「現在帶別組」的結果；預訂會不會解除由候選名單每顆「預訂」鈕自己標明。 */}
             <p className="text-[11px] text-blue-800/70 mt-0.5">
               {nowConflicts().some(c => c.booking.id === preassign.id && c.willRelease)
-                ? '入座：現在讓別組入座會與其用餐時段重疊，入座後這筆預配將解除（需重新指派）。'
-                : '入座：現在讓別組入座不會撞到其用餐時段，這筆預配會保留。'}
+                ? '現在帶別組會撞到這筆，入座後要重新排。'
+                : '現在先帶別組沒關係，不影響這筆。'}
             </p>
-            <p className="text-[11px] text-blue-800/70 mt-0.5">
-              預訂：會從現在鎖桌到那組用完餐；若會撞到這筆預配，下方候選的「預訂」鈕會標明「將解除」。
-            </p>
-            {perms.seat && (
+            {perms.seat && (preassignReseat ? (
+              <>
+                <p className="text-[11px] font-bold text-amber-800 mt-1">這組另一張預配桌此刻有別組：到了請選一張空桌入座。</p>
+                <button
+                  onClick={() => onArriveReseat(preassign)}
+                  aria-label={`${preassign.name} 到了，換桌入座`}
+                  className={`${SEAT_PRIMARY} mt-2 w-full text-sm`}
+                >
+                  {preassign.name} 到了 · 換桌入座
+                </button>
+              </>
+            ) : (
               <button
                 onClick={handleSeatPreassigned}
-                className="mt-2 w-full min-h-[44px] bg-chicken-green text-white rounded-lg text-sm font-bold hover:opacity-90"
+                className={`${SEAT_PRIMARY} mt-2 w-full text-sm`}
               >
                 {preassign.name} 到了，入座 {table.number}
               </button>
-            )}
+            ))}
+          </div>
+        )}
+        {/* 此桌被別組佔，但有今日待到訂位預配在這張桌：客人到了直接換桌入座（與報到列「到了 · 換桌」同一條） */}
+        {perms.seat && takenPreassigns.length > 0 && (
+          <div data-testid="drawer-taken-preassign" className="px-3 py-2 bg-amber-50 border border-dashed border-amber-300 rounded-lg text-xs space-y-2">
+            {takenPreassigns.map(b => (
+              <div key={b.id}>
+                <div className="font-bold text-amber-900">預配此桌：{b.name}（{b.guests} 位{b.timeSlot ? ` · ${b.timeSlot}` : ''}）· 此桌目前有別組</div>
+                <button
+                  onClick={() => onArriveReseat(b)}
+                  aria-label={`${b.name} 到了，換桌入座`}
+                  className={`${SEAT_PRIMARY} mt-1.5 w-full text-sm`}
+                >
+                  {b.name} 到了 · 換桌入座
+                </button>
+              </div>
+            ))}
           </div>
         )}
         {/* 維修中：接管空桌的預設引導，明確顯示原因與期間 */}
@@ -514,10 +555,6 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
 
       </div>
 
-      {handoff.canWrite && <div className="px-5 py-2 flex gap-2">
-        <button className="min-h-[44px] px-3 border rounded-lg text-xs" onClick={()=>handoff.openTask({tableNumber:String(table.number)})}>＋ 桌位交班</button>
-        {booking&&<button className="min-h-[44px] px-3 border rounded-lg text-xs" onClick={()=>handoff.openTask({bookingId:booking.id,tableNumber:String(table.number)})}>＋ 客人交班</button>}
-      </div>}
       {/* Action 按鈕 */}
       {canEdit && (
         <div className="px-5 pb-5 border-t border-chicken-brown/10 pt-3 space-y-2">
@@ -526,11 +563,11 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
           )}
           {table.status === 'vacant' && !activeHold && !outToday && (
             <>
-              {perms.walkIn && <button onClick={() => setShowWalkIn(true)} className="btn-primary w-full">散客直接入座</button>}
+              {perms.walkIn && <button onClick={() => setShowWalkIn(true)} className={`${SEAT_PRIMARY} w-full`}>散客直接入座</button>}
               {canBlock && (
                 <div className="grid grid-cols-2 gap-2">
-                  <button onClick={() => setShowBlock(true)} className="btn-secondary text-sm">設不可用</button>
-                  <button onClick={() => setShowOutage(true)} className="btn-secondary text-sm">維修停用</button>
+                  <button onClick={() => setShowBlock(true)} className={`${SEAT_SECONDARY} text-sm`}>設不可用</button>
+                  <button onClick={() => setShowOutage(true)} className={`${SEAT_SECONDARY} text-sm`}>維修停用</button>
                 </div>
               )}
             </>
@@ -538,38 +575,54 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
 
           {displayStatus === 'reserved' && booking && perms.seat && (
             <>
-              <button onClick={handleSeat} className="btn-primary w-full">客人到了 — 入座</button>
+              <button onClick={handleSeat} className={`${SEAT_PRIMARY} w-full`}>客人到了 — 入座</button>
               {/* 改桌：待到的訂位也能換桌（過去只有用餐中分支有「換桌」，鎖了桌就改不了）。
                   未到訂位使用整組人工選桌，原配桌保留至確認成功。 */}
               <button
                 onClick={onStartMove}
-                className="btn-secondary w-full text-sm min-h-[44px]"
+                className={`${SEAT_SECONDARY} w-full text-sm`}
               ><GlyphText>{`↔ 改桌（${booking.name} 換到別桌）`}</GlyphText></button>
 
               <button onClick={handleCancel} className="w-full text-sm rounded-xl font-bold py-3 bg-white border border-chicken-red/40 text-chicken-red hover:bg-chicken-red/5"><GlyphText>✕ 取消訂位</GlyphText></button>
             </>
           )}
 
-          {displayStatus === 'dining' && booking && perms.seat && (
-            <>
-              {/* 主要操作：漸進式 — 先進「等待清桌」，避免連點直接釋出髒桌 */}
-              <button onClick={handleCheckout} className="bg-orange-500 hover:opacity-90 text-white font-bold py-3 min-h-[44px] rounded-xl w-full">
-                客人已離席
-              </button>
-              {/* 次要：直接釋出（已清桌完成），降權重、較小較淡、保留 confirm */}
-              <button
-                onClick={handleFinalize}
-                className="w-full text-xs text-chicken-brown/55 hover:text-chicken-brown font-bold underline underline-offset-2 py-2 min-h-[44px]"
-              >
-                直接釋出（已清桌完成）
-              </button>
-              <div className="grid grid-cols-2 gap-2">
-                <button onClick={onStartMove} className="btn-secondary text-sm disabled:opacity-45"><GlyphText>↔ 換桌</GlyphText></button>
+          {displayStatus === 'dining' && booking && perms.seat && (() => {
+            // 🔴 C 包驗收 F3：「換桌」固定在左、「客人已離席」固定在右，兩顆同尺寸並排；未滿／滿 5 分鐘只換強調樣式，
+            // 不交換位置——過去滿 5 分鐘時同一個位置的綠色大鈕會從「換桌」變成「客人已離席」，手指記住的位置按到另一個動作。
+            // 下方說明列、改人數、直接釋出也一律同位置（說明列兩種時間都佔一行，只換文字）。
+            const quick = diningPrimaryAction(table, { canMove: !!onStartMove }) === 'move'
+            return (
+              <>
+                <div className="grid grid-cols-2 gap-2">
+                  <button data-testid={quick ? 'drawer-primary' : 'drawer-move'} data-drawer-slot="move" onClick={onStartMove} disabled={!onStartMove}
+                    className={`${quick ? SEAT_PRIMARY : SEAT_SECONDARY} w-full min-h-[56px]`}>
+                    <GlyphText>↔ 換桌</GlyphText>
+                  </button>
+                  {/* 主要操作（滿 5 分）：漸進式 — 先進「等待清桌」，避免連點直接釋出髒桌 */}
+                  <button data-testid={quick ? 'drawer-checkout' : 'drawer-primary'} data-drawer-slot="checkout" onClick={handleCheckout}
+                    className={`${quick ? SEAT_SECONDARY : SEAT_PRIMARY} w-full min-h-[56px]`}>
+                    客人已離席
+                  </button>
+                </div>
+                <p data-testid="drawer-dining-hint" className="text-[11px] text-chicken-brown/60 text-center">
+                  {quick ? '剛入座未滿 5 分鐘：換桌後原桌直接回空桌' : '入座已滿 5 分鐘：換桌後原桌改為待清'}
+                </p>
                 {/* 用餐中加人／補過敏備註：原地改（只開放人數＋備註，桌位不動）；取代原本空殼的「訂單明細」 */}
-                <button onClick={() => setEditingBooking(true)} className="btn-secondary text-sm">改人數／備註</button>
-              </div>
-            </>
-          )}
+                <div className={canRevertArrival(booking) ? 'grid grid-cols-2 gap-2' : ''}>
+                  <button onClick={() => setEditingBooking(true)} className={`${SEAT_SECONDARY} w-full text-sm`}>改人數／備註</button>
+                  {canRevertArrival(booking) && <button onClick={handleRevertArrival} title="按錯「到了」：改回待到，桌位保留給這組" className={`${SEAT_SECONDARY} w-full text-sm`}>其實還沒到</button>}
+                </div>
+                {/* 次要：直接釋出（已清桌完成），降權重、較小較淡；不問確認，toast 帶「復原釋出」 */}
+                <button
+                  onClick={handleFinalize}
+                  className="w-full text-xs text-chicken-brown/55 hover:text-chicken-brown font-bold underline underline-offset-2 py-2 min-h-[44px]"
+                >
+                  直接釋出（已清桌完成）
+                </button>
+              </>
+            )
+          })()}
 
           {/* 團體桌的清桌（含接下一梯）在 GroupTableSection 內處理 */}
           {table.status === 'cleaning' && !groupRef && (
@@ -595,8 +648,8 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
       {/* Walk-in Modal */}
       <Modal open={showWalkIn} onClose={() => setShowWalkIn(false)} title={`${table.number} · 散客入座`} footer={
         <>
-          <button onClick={() => setShowWalkIn(false)} className="btn-secondary px-4 py-2">取消</button>
-          <button onClick={handleWalkIn} disabled={walkInLocked} className="btn-primary px-4 py-2 disabled:opacity-40">確認入座</button>
+          <button onClick={() => setShowWalkIn(false)} className={SEAT_SECONDARY}>取消</button>
+          <button onClick={handleWalkIn} disabled={walkInLocked} className={SEAT_PRIMARY}>確認入座</button>
         </>
       }>
         <div className="space-y-3">
@@ -605,10 +658,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
               {walkInReleases.map(c => (
                 <div key={c.booking.id} className="text-sm font-bold text-chicken-red">{conflictLine(table.number, c, '入座')}</div>
               ))}
-              <label className="mt-1.5 flex items-center gap-2 text-xs font-bold text-chicken-red cursor-pointer">
-                <input type="checkbox" checked={walkInOverride} onChange={e => setWalkInOverride(e.target.checked)} className="w-4 h-4 accent-current" />
-                我知道，仍要帶這桌
-              </label>
+              <RiskAck checked={walkInOverride} onChange={setWalkInOverride} />
             </div>
           )}
           <Input label="姓名（選填）" value={walkInForm.name} onChange={e => setWalkInForm(f => ({ ...f, name: e.target.value }))} placeholder="散客" />

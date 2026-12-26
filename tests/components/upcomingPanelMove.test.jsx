@@ -82,9 +82,10 @@ describe('UpcomingPanel：桌號徽章＝改桌入口', () => {
     expect(ctx.markBookingNoshow).not.toHaveBeenCalled()
   })
 
-  it('D8：過時未到先提供電話，No-show 在更多並確認後才寫入', async () => {
+  it('D8：過時未到——電話完整顯示（沒有撥號鈕），No-show 在更多並確認後才寫入', async () => {
     render(roleCan('host'), [{ ...YU, timeSlot: '10:00', phone: '0933111222' }])
-    expect(container.querySelector('a[href="tel:0933111222"]')).toBeTruthy()
+    expect(container.querySelector('a[href^="tel:"]')).toBeNull()
+    expect(container.querySelector('[data-testid="phone-full"]').textContent).toBe('0933-111-222')
     const details = container.querySelector('details')
     expect(details.open).toBe(false)
     expect(btn('標 No-show').closest('details')).toBe(details)

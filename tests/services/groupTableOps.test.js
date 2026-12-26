@@ -181,10 +181,10 @@ describe('S3 clearGroupTable（逐桌清桌收斂）', () => {
   it('seatNextBatchOnTable：接走前梯最後一張桌 → 前梯落 releasedAt；不是最後一張 → 不落', () => {
     const { g, b1, b2 } = twoBatchGroup()
     seating.checkoutGroupTable('101')
-    expect(seating.seatNextBatchOnTable('101', g.id, b2)).toEqual({ ok: true, prevBatchReleased: false })
+    expect(seating.seatNextBatchOnTable('101', g.id, b2)).toMatchObject({ ok: true, prevBatchReleased: false })
     expect(batchOf(g.id, b1).releasedAt).toBeNull()  // 102 第一梯還在吃
     seating.checkoutGroupTable('102')
-    expect(seating.seatNextBatchOnTable('102', g.id, b2)).toEqual({ ok: true, prevBatchReleased: true })
+    expect(seating.seatNextBatchOnTable('102', g.id, b2)).toMatchObject({ ok: true, prevBatchReleased: true })
     expect(batchOf(g.id, b1).releasedAt).toBeTruthy()
     expect(groupService.getById(g.id).status).toBe('arrived') // 第二梯還在用餐
   })
@@ -335,7 +335,7 @@ describe('S6 moveGroupTable（團體已入座換桌）', () => {
     const seatedAt = t('101').seatedAt
     vi.setSystemTime(new Date(`${TODAY}T12:30:00`))
     const r = seating.moveGroupTable('101', '104')
-    expect(r).toEqual({ ok: true, from: '101', to: '104' })
+    expect(r).toMatchObject({ ok: true, from: '101', to: '104' })
     expect(t('104')).toMatchObject({ status: 'dining', currentRef: { type: 'group', groupId: g.id, batchId: b }, seatedAt })
     expect(t('101')).toMatchObject({ status: 'vacant', currentRef: null })
     expect(batchOf(g.id, b).tableNumbers).toEqual(['104', '102'])
@@ -478,7 +478,7 @@ describe('審查回饋：整梯入座不可蓋掉同團別梯仍在用餐的桌'
     seating.checkoutGroupTable('101')
     const gb = groupService.create({ date: TODAY, agencyName: 'B', counts: { total: 6 },
       batches: [{ label: '第一梯', timeSlot: '14:00', tableNumbers: ['101'], guests: 6 }] })
-    expect(seating.seatNextBatchOnTable('101', gb.id, gb.batches[0].id)).toEqual({ ok: true, prevBatchReleased: true })
+    expect(seating.seatNextBatchOnTable('101', gb.id, gb.batches[0].id)).toMatchObject({ ok: true, prevBatchReleased: true })
     expect(batchOf(ga.id, ba).releasedAt).toBeTruthy()
   })
 })

@@ -1,13 +1,13 @@
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   User, Bus, ChevronLeft, ChevronRight, CalendarDays, Check, X, ArrowLeftRight, Ban, ExternalLink, Armchair,
-  Phone, Pencil, Ellipsis, Plus, Lock, History,
+  Pencil, Plus, Lock, History,
 } from 'lucide-react'
 import FloorMap from '../floormap/FloorMap'
 import SegmentedControl from '../../ui/SegmentedControl'
 import { useBooking } from '../../../contexts/BookingContext'
 import { useAuth } from '../../../contexts/AuthContext'
-import { useHandoff } from '../../../contexts/HandoffContext'
+import BookingNote, { noteTextOf } from '../../booking/BookingNote'
 import { useToast } from '../../ui/Toast'
 import { scrollContentTo } from '../../../utils/phoneLayout'
 import { seatingPerms } from '../../../utils/seatingPerms'
@@ -40,7 +40,7 @@ import BookingDetailSheet from '../../booking/BookingDetailSheet'
 //            可選桌帶入現場口徑（鎖桌型 findSuitableTables＝此刻空桌；預配型 preassignableTables）
 // 可選桌與防呆全在 utils/daySeatingPlan（沿用 resolveSlotOccupancy／assignmentWindow／squeezeSeats／isTableUsableOnDate）。
 // 團體只顯示＋開團單詳情，這版不在這裡改圈桌。
-// 選中散客時，訂位卡（BookingCard）原本的動作搬進來：聯絡／編輯／交班事項／更多（詳情、現場改桌、直接釋出、No-show、取消訂位），
+// 選中散客時，訂位卡（BookingCard）原本的動作搬進來、全部攤開（編輯、顧客紀錄、現場改桌、直接釋出、No-show、取消訂位），
 // 一律走 useBookingActions（顯示條件、確認框、復原、權限門與訂位卡同一份），這裡不另寫一套。
 // 不能排位的情況（只能看）：唯讀角色（kitchen，無 booking.update）、公休、過去日期、今天已在現場鎖桌（改桌走現場頁）。
 // props：
@@ -48,6 +48,15 @@ import BookingDetailSheet from '../../booking/BookingDetailSheet'
 //   onBackToCalendar（選用）：「月曆」返回鈕（訂位頁用）
 //   onMoveTable（選用）：今天已鎖桌訂位的「改桌」→ 現場頁 move 模式（同訂位卡 onMove）
 //   onAddBooking（選用）：當天沒有訂位時的「新增訂位」入口（過去日期不給）
+const ALL_DAY = 'all'
+
+// 全天摘要：「全天 4 組・未配桌 2」
+function allDaySummaryText(sections) {
+  const count = sections.reduce((n, x) => n + x.count, 0)
+  const un = sections.reduce((n, x) => n + x.unassigned, 0)
+  return un > 0 ? `全天 ${count} 組・未配桌 ${un}` : `全天 ${count} 組・全部配好`
+}
+
 export default function DaySeatingPanel({
   date, onShiftDay, onBackToCalendar, onOpenGroup, headerStart, onMoveTable, onAddBooking,
   seatingId: seatingIdProp, onSeatingChange, floor: floorProp, onFloorChange,
@@ -74,6 +83,10 @@ export default function DaySeatingPanel({
   const setSeatingId = (id) => (onSeatingChange ? onSeatingChange(id) : setSeatingLocal(id))
   const setFloor = (f) => (onFloorChange ? onFloorChange(f) : setFloorLocal(f))
 
+  // 清單篩選（與「地圖場次」seatingId 是兩個概念）：'all'＝當天全部訂位依場次分段（預設，店主 2026-11-29：
+  //   「點開排位時，會把今天所有訂位列出，要選擇時段才會分」）；場次 id＝只列該場次。
+  //   刻意只放元件內：seatingId（受控時來自規劃頁，與排位地圖共用、不進網址）永遠是真實場次 id，舊行為不變。
+  const [listFilter, setListFilter] = useState(ALL_DAY)
   const [activeKey, setActiveKey] = useState(null) // 'b:<bookingId>' | 'g:<groupId>:<batchId>'
   const [editing, setEditing] = useState(false)    // 排位中（地圖可點選桌）
   const [picked, setPicked] = useState([])         // 已選桌（併桌累加）
@@ -87,6 +100,9 @@ export default function DaySeatingPanel({
   const allItems = useMemo(() => [...list.sections.flatMap(s => s.items), ...list.unscheduled], [list])
   const section = list.sections.find(s => s.seating.id === seatingId) || list.sections[0] || null
   const seating = section?.seating || null
+  const filterSection = listFilter === ALL_DAY ? null : list.sections.find(s => s.seating.id === listFilter) || null
+  const allDay = !filterSection
+  const listSections = allDay ? list.sections.filter(s => s.items.length > 0) : [filterSection]
   const activeItem = activeKey ? allItems.find(i => i.key === activeKey) || null : null
   const activeBooking = activeItem?.kind === 'walkin' ? activeItem.booking : null
   const dayClosed = isDayClosedForClosures(settings, date)
@@ -122,9 +138,20 @@ export default function DaySeatingPanel({
     defaultedFor.current = date
     const sid = defaultSeatingId(list)
     if (sid) setSeatingId(sid)
+    setListFilter(ALL_DAY)
     selectItem(null)
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date])
+
+  // 選著客人時改了時段 → 地圖場次跟過去（否則可選桌已照新時段算，標籤與桌況還停在舊場次）
+  useEffect(() => {
+    const sid = activeBooking && seatingForSlot(settings, activeBooking.timeSlot)?.id
+    if (sid && sid !== seatingId) {
+      setSeatingId(sid)
+      if (listFilter !== ALL_DAY) setListFilter(sid) // 清單也跟過去，否則這位客人會從左側消失
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBooking?.id, activeBooking?.timeSlot])
 
   // 可選桌（排位中才算）：扣掉自己後的同場次佔用＋assignmentWindow 重疊＋停用／維修＋公休
   const activeSeating = activeBooking ? (seatingForSlot(settings, activeBooking.timeSlot) || seating) : seating
@@ -264,7 +291,13 @@ export default function DaySeatingPanel({
   }
 
   const switchSeating = (id) => {
-    if (id === seatingId) return
+    if (id === ALL_DAY) {
+      if (allDay) return
+      setListFilter(ALL_DAY)
+      return selectItem(null)
+    }
+    if (id === listFilter && id === seatingId) return
+    setListFilter(id)
     setSeatingId(id)
     // 換場次 → 不選任何客人（清掉前一場的選取），由店員自己點
     selectItem(null)
@@ -287,6 +320,12 @@ export default function DaySeatingPanel({
     }
   }, [assignMode, activeKey])
 
+  // 靠近畫面底部的訂位點開後，按鈕要在畫面內（手機排位時改捲到橫幅，見上）
+  useEffect(() => {
+    if (!activeKey || window.matchMedia?.('(max-width: 767px)').matches) return
+    listRef.current?.querySelector('[data-testid="day-seating-detail"]')?.scrollIntoView?.({ block: 'nearest', behavior: 'smooth' })
+  }, [activeKey])
+
   if (!seating) {
     return <div className="rounded-xl border border-dashed border-chicken-brown/20 bg-white p-8 text-center text-sm text-chicken-brown/70">尚未設定場次，請先到「設定 → 場次設定」新增午餐／晚餐場次。</div>
   }
@@ -294,7 +333,7 @@ export default function DaySeatingPanel({
   const focusTables = assignMode ? picked : (activeItem?.tables || [])
   const totalUnassigned = list.sections.reduce((s, x) => s + x.unassigned, 0)
   // 還沒選人時的引導（只在這個場次有未配桌、而且這裡真的能排時才給；唯讀／公休／過去日期不會出現）
-  const showHint = !activeItem && section?.unassigned > 0 && canPreassign && !dayClosed && !isPast
+  const showHint = !activeItem && (allDay ? totalUnassigned : section?.unassigned) > 0 && canPreassign && !dayClosed && !isPast
 
   return (
     <div className="space-y-3" data-testid="day-seating">
@@ -318,13 +357,14 @@ export default function DaySeatingPanel({
         </div>
         <SegmentedControl
           ariaLabel="場次"
-          value={seating.id}
+          className="max-w-full flex-wrap gap-y-3 phone:rounded-2xl"
+          value={allDay ? ALL_DAY : filterSection.seating.id}
           onChange={switchSeating}
-          options={list.sections.map(s => ({
+          options={[{ key: ALL_DAY, label: '全天', badge: list.sections.reduce((n, x) => n + x.unassigned, 0), title: '當天全部訂位（依場次分段）' }, ...list.sections.map(s => ({
             key: s.seating.id, label: s.seating.name, badge: s.unassigned,
             muted: isSeatingClosed(settings, date, s.seating),
             title: `${s.seating.start}–${s.seating.end} · ${s.count} 組${s.unassigned ? `，未配桌 ${s.unassigned}` : ''}`,
-          }))}
+          }))]}
         />
         {/* 有訂位的日子也要有新增入口（空日另有清單內那顆）；預填本日 */}
         {onAddBooking && !isPast && !dayClosed && allItems.length > 0 && (
@@ -361,11 +401,11 @@ export default function DaySeatingPanel({
       )}
 
       <div className="grid grid-cols-1 md:grid-cols-[minmax(250px,320px)_minmax(0,1fr)] gap-3 items-start">
-        {/* 左：當天這個場次的全部訂位 */}
-        <div ref={listRef} className="bg-white rounded-xl border border-chicken-brown/10 overflow-hidden" aria-label={`${seating.name} 訂位清單`}>
+        {/* 左：全天＝當天全部訂位（依場次分段）；選了場次＝只列該場次 */}
+        <div ref={listRef} className="bg-white rounded-xl border border-chicken-brown/10 overflow-hidden" aria-label={allDay ? '全天訂位清單' : `${filterSection.seating.name} 訂位清單`}>
           <div className="px-3 py-2 border-b border-chicken-brown/[0.08] text-[13px] font-semibold text-chicken-brown/75 tabular-nums" data-testid="day-seating-summary">
-            {sectionSummaryText(section)}
-            {totalUnassigned > section.unassigned && <span className="ml-1.5 font-medium text-chicken-brown/60">（全天 {totalUnassigned}）</span>}
+            {allDay ? allDaySummaryText(list.sections) : sectionSummaryText(filterSection)}
+            {!allDay && totalUnassigned > filterSection.unassigned && <span className="ml-1.5 font-medium text-chicken-brown/60">（全天 {totalUnassigned}）</span>}
           </div>
           {allItems.length === 0 ? (
             <div data-testid="day-seating-empty" className="px-4 py-8 text-center space-y-3">
@@ -377,24 +417,37 @@ export default function DaySeatingPanel({
                 </button>
               )}
             </div>
-          ) : section.items.length === 0 ? (
-            <p className="px-4 py-6 text-sm text-chicken-brown/70">{seating.name} 沒有訂位，可切換上方場次。</p>
+          ) : !allDay && filterSection.items.length === 0 ? (
+            <p className="px-4 py-6 text-sm text-chicken-brown/70">{filterSection.seating.name} 沒有訂位，可切換上方場次。</p>
           ) : (
-            <ul className="divide-y divide-chicken-brown/[0.08]">
-              {section.items.map(item => (
-                <li key={item.key}>
-                  <BookingRow item={item} active={item.key === activeKey} onSelect={() => selectItem(item)} />
-                  {item.key === activeKey && !assignMode && (item.kind === 'group' ? (
-                    <GroupDetail group={item.group} onOpenGroup={onOpenGroup} />
-                  ) : (
-                    <WalkinDetail item={item} editable={editable}
-                      dayClosed={dayClosed} isPast={isPast} held={heldTableNumbers(item.booking, tables).length > 0}
-                      onAssign={() => { setEditing(true); setPicked([]) }}
-                      onMove={startMove} onUnassign={unassign} onMoveTable={onMoveTable} />
-                  ))}
-                </li>
+            <div>
+              {listSections.map(sec => (
+                <div key={sec.seating.id} data-testid={`day-seating-section-${sec.seating.id}`}>
+                  {allDay && (
+                    <div className="px-3 py-1.5 bg-chicken-brown/[0.04] border-y border-chicken-brown/[0.08] text-xs font-bold text-chicken-brown/75 tabular-nums">
+                      {sec.seating.name} {sec.seating.start}–{sec.seating.end} · {sec.count} 組{sec.unassigned > 0 ? `・未配桌 ${sec.unassigned}` : ''}
+                    </div>
+                  )}
+                  <ul className="divide-y divide-chicken-brown/[0.08]">
+                    {sec.items.map(item => (
+                      <li key={item.key}>
+                        <BookingRow item={item} active={item.key === activeKey} onSelect={() => selectItem(item)} />
+                        {/* 點一下就看得到編輯等按鈕，排位中也一樣（2026-12-26 Barry：過去未配桌的一點就進排位、
+                            按鈕全藏起來，要先按 ✕ 才能編輯） */}
+                        {item.key === activeKey && (item.kind === 'group' ? (
+                          <GroupDetail group={item.group} onOpenGroup={onOpenGroup} />
+                        ) : (
+                          <WalkinDetail item={item} editable={editable} assigning={assignMode}
+                            dayClosed={dayClosed} isPast={isPast} held={heldTableNumbers(item.booking, tables).length > 0}
+                            onAssign={() => { setEditing(true); setPicked([]) }}
+                            onMove={startMove} onUnassign={unassign} onMoveTable={onMoveTable} />
+                        ))}
+                      </li>
+                    ))}
+                  </ul>
+                </div>
               ))}
-            </ul>
+            </div>
           )}
           {list.unscheduled.length > 0 && (
             <p className="px-4 py-2 text-xs text-chicken-brown/70 border-t border-chicken-brown/[0.08]">另有 {list.unscheduled.length} 筆時段不在任何場次內（請到訂位頁處理）。</p>
@@ -440,7 +493,11 @@ export default function DaySeatingPanel({
           )}
           <div className="bg-white rounded-xl border border-chicken-brown/10 p-2">
             <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
-              <SegmentedControl options={[{ key: '1F', label: '1F' }, { key: '2F', label: '2F' }]} value={floor} onChange={setFloor} ariaLabel="樓層" />
+              <div className="flex items-center gap-2 flex-wrap">
+                <SegmentedControl options={[{ key: '1F', label: '1F' }, { key: '2F', label: '2F' }]} value={floor} onChange={setFloor} ariaLabel="樓層" />
+                {/* 全天清單時地圖仍是某一場次的桌況：標明是哪一場（選了客人會跟著切到他的場次） */}
+                {allDay && <span data-testid="map-seating-label" className="text-xs font-bold text-chicken-brown/75 whitespace-nowrap">桌況：{seating.name}</span>}
+              </div>
               <div className="flex items-center gap-3 text-xs font-semibold text-chicken-brown/70 flex-wrap">
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: '#ea580c' }} />散客</span>
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: '#4f46e5' }} />團客</span>
@@ -497,13 +554,15 @@ function BookingRow({ item, active, onSelect }) {
       <span className="flex-1 min-w-0">
         <span className="block text-[15px] font-semibold text-chicken-brown truncate">{item.name}{isGroup && item.label ? <span className="font-medium text-chicken-brown/70"> · {item.label}</span> : null}</span>
         <span className="block text-xs text-chicken-brown/70 tabular-nums">{isGroup ? `團體 ${item.guests} 位` : `${item.guests} 位`}</span>
+        {!isGroup && !active && noteTextOf(item.booking) && <span data-testid="row-note" className="block text-xs font-semibold text-amber-900 whitespace-pre-line break-words">備註：{noteTextOf(item.booking)}</span>}
       </span>
       <span className={`shrink-0 max-w-[45%] truncate rounded-md px-2 py-1 text-xs font-bold tabular-nums ${chip}`}>{stateText(item)}</span>
     </button>
   )
 }
 
-const BTN = 'tap inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg text-sm font-bold'
+const BTN = 'tap inline-flex items-center justify-center gap-1.5 min-h-[44px] px-3 rounded-lg text-sm font-bold whitespace-nowrap'
+const PLAIN = 'bg-white border border-chicken-brown/15 text-chicken-brown'
 
 // 團體：只顯示＋開團單詳情（圈桌在團單裡改）
 function GroupDetail({ group: g, onOpenGroup }) {
@@ -528,8 +587,8 @@ function seatNoteFor({ item, isPast, dayClosed, held }) {
 
 // 散客：上半＝排位動作（配桌／改桌／取消配桌，只走預配路徑）；下半＝訂位卡原本的動作（useBookingActions）。
 // 每顆鈕的顯示條件都來自 useBookingActions.show（內含 seatingPerms 權限門與日期三態），與訂位卡一致：
-//   kitchen 這類唯讀角色只剩「聯絡」與「訂位詳情」。
-function WalkinDetail({ item, editable, dayClosed, isPast, held, onAssign, onMove, onUnassign, onMoveTable }) {
+//   kitchen 這類唯讀角色只剩「顧客紀錄」（訂位詳情）。
+function WalkinDetail({ item, editable, assigning = false, dayClosed, isPast, held, onAssign, onMove, onUnassign, onMoveTable }) {
   const b = item.booking
   // onAssign：訂位卡的「指派桌位」在這裡就是本畫面的配桌；onMove：已現場鎖桌的改桌 → 現場頁（容器沒給就不顯示）
   const toast = useToast()
@@ -537,12 +596,9 @@ function WalkinDetail({ item, editable, dayClosed, isPast, held, onAssign, onMov
   const assignOrExplain = editable ? onAssign : () => toast.info(seatNoteFor({ item, isPast, dayClosed, held }) || '這筆訂位目前不能在這裡配桌')
   const act = useBookingActions(b, { onAssign: assignOrExplain, onMove: onMoveTable })
   const { show } = act
-  const handoff = useHandoff()
   const [editingBooking, setEditingBooking] = useState(false)
   const [detail, setDetail] = useState(false)
-  const note = b.notes?.text || (typeof b.notes === 'string' ? b.notes : '')
   const tags = [b.notes?.pet && '寵物', b.notes?.child && '兒童', b.notes?.mobility && '行動不便'].filter(Boolean)
-  const pendingTasks = (handoff.tasks || []).filter(t => t?.bookingId === b.id && t?.status === 'pending').length
   const phone = formatPhone(b.phone)
 
   const seatNote = seatNoteFor({ item, isPast, dayClosed, held })
@@ -557,8 +613,7 @@ function WalkinDetail({ item, editable, dayClosed, isPast, held, onAssign, onMov
             {tags.map(t => <span key={t} className="rounded px-1.5 py-0.5 bg-white text-chicken-brown font-semibold ring-1 ring-inset ring-chicken-brown/15">{t}</span>)}
           </p>
         )}
-        {note && <p>「{note}」</p>}
-        {pendingTasks > 0 && <p className="font-bold text-amber-900">交班待辦 {pendingTasks} 筆（在現場頁「交班」處理）</p>}
+        <BookingNote booking={b} full />
       </div>
 
       {/* 排位動作 */}
@@ -566,13 +621,13 @@ function WalkinDetail({ item, editable, dayClosed, isPast, held, onAssign, onMov
         <div className="space-y-2">
           <p className="text-xs font-semibold text-chicken-brown/75">{seatNote}</p>
           {/* 今天已鎖桌：改桌／取消配桌要走現場頁（同訂位卡「改桌」→ 現場頁 move 模式）；容器沒給（無 table.update）就只留提示 */}
-          {held && item.state === 'assigned' && show.move && (
+          {show.move && (
             <button type="button" onClick={act.move} className={`${BTN} bg-white border border-chicken-brown/15 text-chicken-brown`}>
               <ArrowLeftRight size={16} aria-hidden="true" />到現場頁改桌
             </button>
           )}
         </div>
-      ) : editable && item.state === 'assigned' ? (
+      ) : assigning ? null /* 排位中：右邊橫幅在帶，這裡不重複配桌／改桌 */ : editable && item.state === 'assigned' ? (
         <div className="flex gap-2 flex-wrap">
           <button type="button" onClick={onMove} className={`${BTN} bg-white border border-chicken-brown/15 text-chicken-brown`}><ArrowLeftRight size={16} aria-hidden="true" />改桌</button>
           <button type="button" onClick={onUnassign} className={`${BTN} bg-white border border-rose-200 text-rose-800`}><X size={16} aria-hidden="true" />取消配桌</button>
@@ -581,14 +636,8 @@ function WalkinDetail({ item, editable, dayClosed, isPast, held, onAssign, onMov
         <button type="button" onClick={onAssign} className={`${BTN} bg-chicken-red text-white`}><Armchair size={16} aria-hidden="true" />配桌</button>
       ) : null}
 
-      {/* 訂位卡原本的動作（同一份 useBookingActions） */}
-      <div className="flex gap-2 flex-wrap items-start pt-1 border-t border-orange-200/70">
-        {b.phone && (
-          <a href={`tel:${b.phone.replace(/[^+\d]/g, '')}`} aria-label={`聯絡 ${b.name} ${b.phone}`}
-            className={`${BTN} bg-white border border-chicken-brown/15 text-chicken-brown`}>
-            <Phone size={15} strokeWidth={2.2} aria-hidden="true" />聯絡
-          </a>
-        )}
+      {/* 訂位卡原本的動作（同一份 useBookingActions）。全部攤開，不再分「編輯」和「更多」兩處找（2026-12-26） */}
+      <div className={`flex gap-2 flex-wrap items-start pt-1 ${assigning ? '' : 'border-t border-orange-200/70'}`}>
         {show.seat && <button type="button" onClick={act.seat} className={`${BTN} bg-chicken-green text-white`}>客人到了</button>}
         {show.checkout && <button type="button" onClick={act.checkout} className={`${BTN} bg-orange-700 text-white`}>客人已離席</button>}
         {show.edit && (
@@ -596,31 +645,16 @@ function WalkinDetail({ item, editable, dayClosed, isPast, held, onAssign, onMov
             <Pencil size={15} aria-hidden="true" />{b.status === 'arrived' ? '改人數／備註' : '編輯'}
           </button>
         )}
-        {handoff.canWrite && (
-          <button type="button" onClick={() => handoff.openTask({ bookingId: b.id })} className={`${BTN} bg-white border border-chicken-brown/15 text-chicken-brown`}>
-            <Plus size={15} aria-hidden="true" />交班事項
-          </button>
+        {show.unarrive && <button type="button" onClick={act.unarrive} title="按錯「到了」：改回待到，桌位保留給這組" className={`${BTN} ${PLAIN}`}>其實還沒到</button>}
+        {show.checkout && <button type="button" onClick={act.finalize} className={`${BTN} ${PLAIN}`}>直接釋出</button>}
+        <button type="button" onClick={() => setDetail(true)} title="訂位詳情與這位客人的來店紀錄" className={`${BTN} ${PLAIN}`}>顧客紀錄</button>
+        {/* 危險的兩顆靠右、紅字，不跟上面的「取消配桌」對齊；各自還有確認框 */}
+        {(show.noshow || show.cancel) && (
+          <span className="ml-auto flex gap-2">
+            {show.noshow && <button type="button" onClick={act.noshow} className={`${BTN} bg-white border border-rose-200 text-rose-800`}>標 No-show</button>}
+            {show.cancel && <button type="button" onClick={act.cancel} className={`${BTN} bg-white border border-rose-200 text-rose-800`}>取消訂位</button>}
+          </span>
         )}
-        {/* 更多：「訂位詳情」所有角色都有，所以這顆永遠在 */}
-        <details data-popover className="relative">
-          <summary aria-label={`${b.name} 更多操作`} className={`${BTN} cursor-pointer list-none bg-white border border-chicken-brown/15 text-chicken-brown`}>
-            <Ellipsis size={16} aria-hidden="true" />更多
-          </summary>
-          <div className="mt-1 min-w-[200px] bg-white border border-chicken-brown/15 rounded-lg shadow-lg p-1 flex flex-col"
-            onKeyDown={e => { if (e.key === 'Escape') { const el = e.currentTarget.closest('details'); el.open = false; el.querySelector('summary').focus() } }}>
-            <button type="button" onClick={() => setDetail(true)} className="min-h-[44px] px-3 text-left text-sm text-chicken-brown">訂位詳情（顧客紀錄）</button>
-            {show.move && !held && <button type="button" onClick={act.move} className="min-h-[44px] px-3 text-left text-sm text-chicken-brown">到現場頁改桌</button>}
-            {show.checkout && <button type="button" onClick={act.finalize} className="min-h-[44px] px-3 text-left text-sm text-chicken-brown">直接釋出（已清桌）</button>}
-            {show.noshow && (
-              <>
-                <p className="px-3 py-2 text-xs text-chicken-brown/70">未到客人請先聯絡，確認後再標記（會累計爽約次數）。</p>
-                <button type="button" onClick={act.noshow} className="min-h-[44px] px-3 text-left text-sm text-rose-800">標 No-show</button>
-              </>
-            )}
-            {/* 取消訂位跟訂位卡一樣收在「更多」：不跟上面的「取消配桌」並排，避免誤按（另有確認框＋復原） */}
-            {show.cancel && <button type="button" onClick={act.cancel} className="min-h-[44px] px-3 text-left text-sm text-rose-800">取消訂位</button>}
-          </div>
-        </details>
       </div>
 
       {editingBooking && <EditBookingModal booking={b} onClose={() => setEditingBooking(false)} />}
