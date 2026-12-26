@@ -16,6 +16,8 @@ import { isTableUsableOnDate } from '../../utils/tableAvailability'
 import { HOLD_LEAD_MIN, squeezeSeats, isDayClosedForClosures } from '../../utils/capacity'
 import { nextBookableSlot, slotForDateChange } from '../../utils/staffSlots'
 import HonorificNameField, { composeName, DEFAULT_TITLE } from './ops/HonorificNameField'
+import { useKeyboardInset } from '../../hooks/useKeyboardInset'
+import { revealInScroller } from '../../utils/revealInScroller'
 
 // 後台新增訂位 — 電話為先導鍵，自動帶顧客檔
 // 設計：緊湊單頁、由上而下一路填完；缺漏欄位即時列在底部黏性操作列（點 pill 捲到該欄）；
@@ -73,10 +75,13 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   const [busy, setBusy] = useState(false)
   const [attempted, setAttempted] = useState(false) // 按過提交才顯示欄位級紅框
 
+  const rootRef = useRef(null)
+  const keyboardInset = useKeyboardInset(rootRef) // iPad 鍵盤蓋住多少 → 確認列往上讓
   const phoneRef = useRef(null)
   const nameRef = useRef(null)
   const guestsRef = useRef(null)
   const slotRef = useRef(null)
+  const confirmBarRef = useRef(null)
 
   // 自動帶顧客檔
   // 本機（日期窗內）找不到、電話滿 8 碼 → 向雲端查老顧客檔（見 hooks/useCloudHistory）。
@@ -201,10 +206,10 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
     : tableChoice?.kind === 'none' ? ' · 先不指派'
     : ''
 
-  // 點「還差」pill：亮出欄位級紅框並捲到該欄（缺欄時不再顯示提交鈕，紅框改由此觸發）
+  // 點「還差」pill 或缺欄時按確認鈕：亮出欄位級紅框並捲到該欄
   const scrollToField = (m) => {
     setAttempted(true)
-    m.ref.current?.scrollIntoView({ behavior: 'smooth', block: 'center' })
+    m.ref.current?.scrollIntoView?.({ behavior: 'smooth', block: 'center' })
   }
 
   // 日期快選 chips：今天 / 明天 / 後天 / 其他日期（展開緊湊月曆）
@@ -222,6 +227,20 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
       return { date: d, label: md, sub: `週${wk}`, aria: `${md} 週${wk}（${i} 天後）` }
     })
   }, [])
+  // 店員自己點日期 → 換到別天時段會清空，把時段區帶進畫面（iPad 直向時段在確認列下面，看不到就不知道還要點什麼）。
+  // 只認「點日期」這個動作：名冊／日曆帶日期進來時要停在最上面的電話欄，不可捲走。
+  const [datePickSeq, setDatePickSeq] = useState(0)
+  const pickDate = (d) => { setDate(d); setShowCalendar(false); setDatePickSeq(n => n + 1) }
+  useEffect(() => {
+    if (!datePickSeq) return undefined
+    // 等一格：同一次點擊還會清空時段、讓確認列多出「時段」標籤，要用變動後的版面量
+    const id = requestAnimationFrame(() => {
+      const bar = confirmBarRef.current
+      const overlay = bar && window.getComputedStyle(bar).position === 'sticky' ? bar.offsetHeight : 0
+      revealInScroller(slotRef.current, { clear: overlay, smooth: true })
+    })
+    return () => cancelAnimationFrame(id)
+  }, [datePickSeq])
   const isQuickDate = quickDates.some(q => q.date === date)
   // 「選月曆」格的小字：選了快選以外的日期 → 已選 M/D；否則提示可展開／收合
   const calSub = !isQuickDate
@@ -302,7 +321,8 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   }
 
   return (
-    <div className="w-full max-w-3xl lg:max-w-6xl mx-auto fillpage:flex fillpage:flex-col fillpage:flex-1 fillpage:min-h-0">
+    <div ref={rootRef} style={{ '--kb': `${keyboardInset}px` }}
+      className="w-full max-w-3xl lg:max-w-6xl mx-auto fillpage:flex fillpage:flex-col fillpage:flex-1 fillpage:min-h-0 fillpage:pb-[var(--kb,0px)]">
       {/* 版面：手機／直向單欄（客人 → 人數 → 日期時段 → 備註，與過去同順序）；
           lg 以上兩欄——左＝客人＋人數＋備註、右＝日期＋時段＋桌位，
           讓整天的時段在 iPad 橫向 1180×820 一進來就看得到、不必往下捲（接電話時最常改的就是日期時段）。
@@ -414,7 +434,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
             <div data-testid="quick-date-row" className="grid grid-cols-4 gap-1.5 sm:grid-cols-8 sm:gap-1">
               {quickDates.map(q => (
                 <button key={q.date} type="button" aria-label={q.aria} aria-pressed={date === q.date}
-                  onClick={() => { setDate(q.date); setShowCalendar(false) }}
+                  onClick={() => pickDate(q.date)}
                   className={`min-h-[44px] min-w-0 px-0.5 py-1.5 rounded-xl border-2 text-sm font-bold leading-tight whitespace-nowrap transition-all ${
                     date === q.date
                       ? 'border-chicken-red bg-chicken-red text-white'
@@ -434,7 +454,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
             </div>
             {showCalendar && (
               <div className="mt-2 animate-soft-enter">
-                <MonthCalendar value={date} onChange={(d) => { setDate(d); setShowCalendar(false) }} />
+                <MonthCalendar value={date} onChange={pickDate} />
               </div>
             )}
           </div>
@@ -517,30 +537,32 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
       </div>
       </div>
 
-      {/* === 底部黏性操作列：缺欄時收成一列「還差」pills（點捲到該欄），
-             填齊才展開確認鈕——避免手機上整塊蓋住日期/時段。
-             確認鈕帶出所選桌號（今天），存檔前就看得到會指派哪張桌 === */}
+      {/* === 底部操作列：確認鈕永遠在、永遠可按（一列高，手機也不會蓋住日期/時段）。
+             過去缺欄時整顆換成「還差」小標籤：選「今天」會自動帶時段、選別天時段清空 → 登記過幾天的訂位
+             每次都會看到確認鈕消失（2026-12 Barry 回報「找不到按鈕」）。缺欄時按下去＝提示並捲到該欄，不建立。
+             填齊後確認鈕帶出日期／時段／桌號，存檔前就看得到會指派哪張桌 === */}
       {/* md 以上（且不矮）表單區自己捲、這列本來就固定在下方 → fillpage:static（sticky 的 bottom 位移會把它往上推、蓋到表單）。
           手機：BottomNav 是 in-flow、在捲動區外，貼捲動區底 bottom-0 就好（舊的 bottom-20 會懸空 80px 蓋到備註框）。
           不支援 :has() 的瀏覽器（高度鏈接不起來、退回整頁捲）→ index.css 以 @supports not selector(:has(*))
           把 [data-add-confirm-bar] 改回 sticky，確認列仍黏在底部（#196 收尾）。 */}
-      <div data-add-confirm-bar className="sticky bottom-0 z-20 pt-2 fillpage:static fillpage:flex-shrink-0">
+      <div ref={confirmBarRef} data-add-confirm-bar className="sticky bottom-0 z-20 pt-2 fillpage:static fillpage:flex-shrink-0">
         <div className="rounded-xl border border-chicken-brown/10 bg-white/95 p-2.5 shadow-lg backdrop-blur">
-          {valid ? (
-            <Button onClick={handleSubmit} disabled={busy} className="w-full min-h-[44px]">
-              {busy ? '建立中...' : `確認新增 · ${dayLabel(date)} ${timeSlot} · ${guests} 位${tableSuffix}`}
+          <div className="flex flex-wrap items-center gap-2">
+            {!valid && (
+              <div className="flex flex-wrap items-center gap-1.5 text-sm">
+                <span className="font-bold text-chicken-brown/55">還差</span>
+                {missing.map(m => (
+                  <button key={m.key} type="button" onClick={() => scrollToField(m)}
+                    className="rounded-full bg-chicken-red/10 px-2.5 py-1 font-bold text-chicken-red hover:bg-chicken-red/20 min-h-[44px] min-w-[44px]">
+                    {m.label}
+                  </button>
+                ))}
+              </div>
+            )}
+            <Button onClick={handleSubmit} disabled={busy} className="flex-1 min-w-[112px] min-h-[44px]">
+              {busy ? '建立中...' : valid ? `確認新增 · ${dayLabel(date)} ${timeSlot} · ${guests} 位${tableSuffix}` : '確認新增'}
             </Button>
-          ) : (
-            <div className="flex flex-wrap items-center gap-1.5 text-xs">
-              <span className="font-bold text-chicken-brown/55">還差</span>
-              {missing.map(m => (
-                <button key={m.key} type="button" onClick={() => scrollToField(m)}
-                  className="rounded-full bg-chicken-red/10 px-2.5 py-1 font-bold text-chicken-red hover:bg-chicken-red/20 min-h-[28px]">
-                  {m.label}
-                </button>
-              ))}
-            </div>
-          )}
+          </div>
         </div>
       </div>
     </div>

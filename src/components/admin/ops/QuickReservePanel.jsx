@@ -259,7 +259,7 @@ export default function QuickReservePanel({
           // 人數、特殊需求完整表單的 prefill 不支援，不帶。
           <button type="button" onClick={() => onOpenFullForm({ name: displayName, phone: phone.trim(), source })}
             title="訂明天以後、或需要 LINE／線上代訂等其他來源時用完整表單"
-            className="min-h-[44px] px-2 text-xs font-bold text-chicken-brown/55 underline underline-offset-2">
+            className="min-h-[44px] px-2.5 rounded-lg border border-chicken-red/40 text-sm font-bold text-chicken-red whitespace-nowrap">
             其他日期
           </button>
         )}

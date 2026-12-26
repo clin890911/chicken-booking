@@ -68,8 +68,9 @@ describe('AddBookingView continuous（電話訂位連續新增）', () => {
     render({})
     fillAndSave()
     type(phone(), '0944555666'); type(name(), '第二位')
-    // 時段被清掉 → 缺時段，不顯示確認新增鈕
-    expect(btn(b => b.textContent.includes('確認新增'))).toBeUndefined()
+    // 時段被清掉 → 列出缺時段，確認鈕不帶時段摘要
+    expect(btn(b => b.textContent.trim() === '時段')).toBeDefined()
+    expect(btn(b => b.textContent.includes('確認新增')).textContent).toBe('確認新增')
   })
 
   it('今天：預選下一個可訂時段（09:00 開表單 → 11:00），只要再填客人就能存', () => {

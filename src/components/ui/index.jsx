@@ -1,7 +1,8 @@
-import { useId } from 'react'
+import { useId, useRef } from 'react'
 import { motion, AnimatePresence } from 'framer-motion'
 import Icon from './Icon'
 import { SPRING_SHEET } from './springs'
+import { useKeyboardInset } from '../../hooks/useKeyboardInset'
 
 // 預設 type="button"：避免包進 <form> 時被當成隱式 submit 誤觸送出；呼叫端仍可傳 type="submit" 覆寫。
 export function Button({ variant = 'primary', type = 'button', className = '', children, ...rest }) {
@@ -79,14 +80,20 @@ const MODAL_WIDTH = {
   xl: 'sm:max-w-lg lg:max-w-4xl',
 }
 
-export function Modal({ open, onClose, title, children, footer, size = 'md' }) {
+// pinFooter：按鈕列釘在面板底部、不跟內容一起捲（長表單用；否則 iPad 橫向確認鈕會掉在捲動區外、看不到），
+//   並在螢幕鍵盤打開時整張面板讓到鍵盤上方。
+export function Modal({ open, onClose, title, children, footer, size = 'md', pinFooter = false }) {
   const width = MODAL_WIDTH[size] || MODAL_WIDTH.md
+  const overlayRef = useRef(null)
+  const keyboardInset = useKeyboardInset(overlayRef, open && pinFooter)
   return (
     <AnimatePresence>
       {open && (
         <motion.div
+          ref={overlayRef}
           exit={{ opacity: 0 }}
           transition={{ duration: 0.16 }}
+          style={keyboardInset ? { paddingBottom: keyboardInset + 8 } : undefined}
           className="fixed inset-0 z-50 flex items-end sm:items-center justify-center p-0 sm:p-4"
           onClick={onClose}
         >
@@ -100,13 +107,17 @@ export function Modal({ open, onClose, title, children, footer, size = 'md' }) {
             initial={{ y: 40, scale: 0.98 }} animate={{ y: 0, scale: 1 }} exit={{ y: 40 }}
             transition={SPRING_SHEET}
             className={`lg-float lg-sheet w-full ${width} rounded-t-[28px] sm:rounded-[28px] max-h-[90vh] phone:max-h-[90dvh] flex flex-col overflow-hidden safe-bottom`}
+            style={keyboardInset ? { maxHeight: `calc(100dvh - ${keyboardInset + 24}px)` } : undefined}
             onClick={e => e.stopPropagation()}
           >
             <div className="min-h-0 overflow-y-auto overscroll-contain">
               {title && <div className="px-5 pt-5 pb-2 text-lg font-bold text-chicken-brown">{title}</div>}
               <div className="px-5 py-4">{children}</div>
-              {footer && <div className="px-5 pb-5 pt-2 flex gap-2 justify-end">{footer}</div>}
+              {footer && !pinFooter && <div className="px-5 pb-5 pt-2 flex gap-2 justify-end">{footer}</div>}
             </div>
+            {footer && pinFooter && (
+              <div data-modal-footer className="flex-shrink-0 border-t border-chicken-brown/10 px-5 pb-4 pt-3 flex gap-2 justify-end">{footer}</div>
+            )}
           </motion.div>
         </motion.div>
       )}
