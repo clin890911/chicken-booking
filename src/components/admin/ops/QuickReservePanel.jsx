@@ -303,7 +303,7 @@ export default function QuickReservePanel({
         {/* 電話：點欄位浮出大數字鍵盤（inputMode none：不叫出 iOS 軟鍵盤，左欄才不會被推走） */}
         <div>
           <label className="label !text-xs !mb-1">
-            電話（選填）
+            電話
             <span className="ml-1.5 text-[11px] font-semibold text-chicken-brown/50">帶顧客檔 · 過敏註記</span>
           </label>
           <input
