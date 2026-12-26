@@ -143,6 +143,16 @@ export default function DaySeatingPanel({
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [date])
 
+  // 選著客人時改了時段 → 地圖場次跟過去（否則可選桌已照新時段算，標籤與桌況還停在舊場次）
+  useEffect(() => {
+    const sid = activeBooking && seatingForSlot(settings, activeBooking.timeSlot)?.id
+    if (sid && sid !== seatingId) {
+      setSeatingId(sid)
+      if (listFilter !== ALL_DAY) setListFilter(sid) // 清單也跟過去，否則這位客人會從左側消失
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeBooking?.id, activeBooking?.timeSlot])
+
   // 可選桌（排位中才算）：扣掉自己後的同場次佔用＋assignmentWindow 重疊＋停用／維修＋公休
   const activeSeating = activeBooking ? (seatingForSlot(settings, activeBooking.timeSlot) || seating) : seating
   // 寫入語意：未來日一律預配；今天依鎖桌時機（與現場頁指派同一個判斷）。clock 只是讓確認時能強制重算

@@ -72,6 +72,45 @@ describe('新增訂位草稿', () => {
     mount({ initial }); expect(name()).toBe('余先生')
     act(() => submit().click()); leave(); mount({ initial }); expect(name()).toBe('')
   })
+  it('同一位客人已有填到一半的，再從名冊點進來 → 接回同一張；存檔後不會再帶出來重複建單', () => {
+    const initial = { phone: '0933-111-222', name: '余先生', source: 'phone', seq: 21 }
+    mount(); fill(); leave(); mount({ initial })
+    expect(submit().textContent).toContain('18:00'); expect(banner()).not.toContain('還有一張')
+    act(() => submit().click()); leave(); mount({ initial })
+    expect([name(), phone(), banner()]).toEqual(['', '', '']); expect(ctx.addBooking).toHaveBeenCalledTimes(1)
+  })
+  it('名冊那筆存檔後又從日曆新增一筆，再重開名冊那個入口 → 不會又帶出同一位', () => {
+    const roster = { phone: '0977', name: '張先生', source: 'phone', seq: 31 }
+    mount({ initial: roster }); click('明天'); click('18:00'); act(() => submit().click()); leave()
+    mount({ initial: { date: '2026-10-12', seq: 32 } }); leave()
+    mount({ initial: roster }); expect([name(), phone()]).toEqual(['', ''])
+  })
+  it('清空後換人登入才按復原：不動到對方的草稿', () => {
+    mount(); fill(); leave(); mount(); click('清空重填'); const undo = toast.action.mock.calls.at(-1)[1].onClick; leave()
+    email = 'b@test'; mount(); type(container.querySelector('input[type="tel"]'), '0955'); act(() => undo()); expect(phone()).toBe('0955')
+    leave(); act(() => undo()); expect(loadDraft('b@test').phone).toBe('0955')
+  })
+  it('手打的電話跟旁邊那張相同 → 存檔時旁邊那張一起作廢', () => {
+    mount(); fill(); leave(); mount({ initial: { phone: '', name: '', source: 'phone', seq: 22 } })
+    fill(); act(() => submit().click()); expect(banner()).toBe(''); expect(loadDraft('a@test')).toBeNull()
+  })
+  it('名冊連點兩位：沒動過的那位丟掉，原本填到一半的留著；動過的都留', () => {
+    mount(); fill(); leave()
+    mount({ initial: { phone: '0988', name: '林太太', source: 'phone', seq: 11 } }); leave()
+    mount({ initial: { phone: '0977', name: '張先生', source: 'phone', seq: 12 } })
+    leave(); mount() // 切走再回來仍算沒動過
+    expect(name()).toBe('張先生'); expect(banner()).toContain('余先生'); expect(banner()).not.toContain('林太太')
+    click('明天'); leave(); mount({ initial: { phone: '0966', name: '周小姐', source: 'phone', seq: 13 } })
+    expect(banner()).toContain('余先生'); expect(banner()).toContain('張先生')
+  })
+  it('清空重填後切走才按復原：不論人在別頁或已回到新增頁，內容都回得來', () => {
+    mount(); fill(); leave(); mount(); click('清空重填'); let undo = toast.action.mock.calls.at(-1)[1].onClick
+    leave(); act(() => undo()); mount(); expect(name()).toBe('余先生')
+    click('清空重填'); undo = toast.action.mock.calls.at(-1)[1].onClick; leave(); mount()
+    type(container.querySelector('input[type="tel"]'), '0955'); act(() => undo())
+    expect(name()).toBe('余先生'); expect(banner()).toContain('還有一張填到一半：0955')
+    leave(); mount(); expect(name()).toBe('余先生'); expect(submit().textContent).toContain('18:00')
+  })
   it('時段已不能訂：清空並講明，不替店員換一個', () => {
     mount(); type(container.querySelector('input[type="tel"]'), '0933111222'); click('11:00'); leave()
     vi.setSystemTime(new Date(2026, 9, 9, 10, 0)); ctx.settings = { ...ctx.settings, closedDates: [] , openTime: '12:00' }

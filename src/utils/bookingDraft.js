@@ -30,11 +30,39 @@ export function loadDraft(owner, now = Date.now()) {
   return d.form
 }
 
+// 存放形狀：目前這張的欄位＋parked（旁邊還沒填完的其他張，陣列、新的在前）。
+//   pristine＝名冊帶進來、店員沒動過的那張：點錯人換下一位時直接丟，不佔位置
+const digits = (p) => String(p || '').replace(/\D/g, '')
+export const samePhone = (a, b) => !!digits(a) && digits(a) === digits(b)
+const listOf = (d) => { if (!d) return []; const { parked, ...form } = d; return [form, ...(parked || [])] }
+// 把一疊草稿存成「第一張＝目前、其餘在旁邊」；空的＝清掉
+export function saveDraftList(owner, list) {
+  if (!list.length) return clearDraft()
+  const [first, ...rest] = list
+  saveDraft(owner, { ...first, parked: rest })
+}
+// 名冊等帶著客人進來時怎麼處理原本的草稿：
+//   同一支電話已經有填到一半的 → 接回那張（current），不另開一張——否則存檔後舊的還在，會重複建單
+//   不同客人 → 開新的一張，原本有動過的全部留在旁邊
+export function splitDraftFor(draft, phone) {
+  const list = listOf(draft)
+  const i = list.findIndex(f => samePhone(f.phone, phone))
+  return { current: i >= 0 ? list[i] : null, parked: list.filter((f, k) => k !== i && !f.pristine) }
+}
+// 「清空重填」的復原（表單沒開著時）：放回最前面，期間另外填的留在旁邊。已換人登入 → 不放回、也不動對方的
+export function putBackDraft(owner, form, others) {
+  const d = read()
+  if (d && d.owner !== owner) return
+  const now = loadDraft(owner)
+  saveDraftList(owner, [form, ...(now ? listOf(now) : others)])
+}
+
 // 名冊／現場帶進來的預填只用一次：存檔或切走再回來，不可把上一位客人又帶一次。
-let usedSeq = null
-export const markPrefillUsed = (seq) => { if (seq != null) usedSeq = seq }
-export const isPrefillUsed = (seq) => seq != null && seq === usedSeq
-export function __resetBookingDraftForTests() { mem = null; usedSeq = null; try { sessionStorage.removeItem(KEY) } catch { /* 無 sessionStorage */ } }
+// 要記全部、不能只記最後一個：名冊 → 存檔 → 日曆再新增，重開時名冊那筆還會被當成新的。
+const usedSeqs = new Set()
+export const markPrefillUsed = (seq) => { if (seq != null) usedSeqs.add(seq) }
+export const isPrefillUsed = (seq) => seq != null && usedSeqs.has(seq)
+export function __resetBookingDraftForTests() { mem = null; usedSeqs.clear(); try { sessionStorage.removeItem(KEY) } catch { /* 無 sessionStorage */ } }
 
 // 有沒有「值得留」的內容。baseline＝這張表單一開始的日期／時段（日曆帶日期、連續新增保留的日期時段都不算店員填的）。
 export function draftHasContent(f, baseline) {
