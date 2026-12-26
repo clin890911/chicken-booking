@@ -287,10 +287,11 @@ describe('AddBookingView：今日訂位選桌', () => {
     expect(ctx.addBooking).toHaveBeenCalledWith(expect.objectContaining({ phone: '', source: 'walkin' }))
   })
 
-  it('U4：其他來源電話仍必填（缺電話不出確認鈕、列在「還差」）', () => {
+  it('U4：其他來源電話仍必填（缺電話按確認鈕不會建立、列在「還差」）', () => {
     render()
     fillBasics({ phone: null })
-    expect(confirmBtn()).toBeUndefined()
+    click(confirmBtn())
+    expect(ctx.addBooking).not.toHaveBeenCalled()
     expect(btn(b => b.textContent.trim() === '電話')).toBeTruthy()
   })
 })

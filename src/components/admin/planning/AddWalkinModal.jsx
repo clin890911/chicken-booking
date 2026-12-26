@@ -96,7 +96,7 @@ export default function AddWalkinModal({ open, onClose, date, onCreated }) {
   }
 
   return (
-    <Modal open={open} onClose={handleClose} title={`新增散客 · ${dayLabel(date)}`} footer={
+    <Modal pinFooter open={open} onClose={handleClose} title={`新增散客 · ${dayLabel(date)}`} footer={
       <>
         {attempted && !valid && (
           <p data-testid="walkin-missing" role="alert" className="mr-auto self-center text-sm font-bold text-chicken-red">
