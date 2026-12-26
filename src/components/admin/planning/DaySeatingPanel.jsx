@@ -7,7 +7,7 @@ import FloorMap from '../floormap/FloorMap'
 import SegmentedControl from '../../ui/SegmentedControl'
 import { useBooking } from '../../../contexts/BookingContext'
 import { useAuth } from '../../../contexts/AuthContext'
-import { useHandoff } from '../../../contexts/HandoffContext'
+import BookingNote, { noteTextOf } from '../../booking/BookingNote'
 import { useToast } from '../../ui/Toast'
 import { scrollContentTo } from '../../../utils/phoneLayout'
 import { seatingPerms } from '../../../utils/seatingPerms'
@@ -40,7 +40,7 @@ import BookingDetailSheet from '../../booking/BookingDetailSheet'
 //            可選桌帶入現場口徑（鎖桌型 findSuitableTables＝此刻空桌；預配型 preassignableTables）
 // 可選桌與防呆全在 utils/daySeatingPlan（沿用 resolveSlotOccupancy／assignmentWindow／squeezeSeats／isTableUsableOnDate）。
 // 團體只顯示＋開團單詳情，這版不在這裡改圈桌。
-// 選中散客時，訂位卡（BookingCard）原本的動作搬進來：聯絡／編輯／交班事項／更多（詳情、現場改桌、直接釋出、No-show、取消訂位），
+// 選中散客時，訂位卡（BookingCard）原本的動作搬進來：聯絡／編輯／更多（詳情、現場改桌、直接釋出、No-show、取消訂位），
 // 一律走 useBookingActions（顯示條件、確認框、復原、權限門與訂位卡同一份），這裡不另寫一套。
 // 不能排位的情況（只能看）：唯讀角色（kitchen，無 booking.update）、公休、過去日期、今天已在現場鎖桌（改桌走現場頁）。
 // props：
@@ -536,6 +536,7 @@ function BookingRow({ item, active, onSelect }) {
       <span className="flex-1 min-w-0">
         <span className="block text-[15px] font-semibold text-chicken-brown truncate">{item.name}{isGroup && item.label ? <span className="font-medium text-chicken-brown/70"> · {item.label}</span> : null}</span>
         <span className="block text-xs text-chicken-brown/70 tabular-nums">{isGroup ? `團體 ${item.guests} 位` : `${item.guests} 位`}</span>
+        {!isGroup && !active && noteTextOf(item.booking) && <span data-testid="row-note" className="block text-xs font-semibold text-amber-900 truncate">備註：{noteTextOf(item.booking)}</span>}
       </span>
       <span className={`shrink-0 max-w-[45%] truncate rounded-md px-2 py-1 text-xs font-bold tabular-nums ${chip}`}>{stateText(item)}</span>
     </button>
@@ -576,12 +577,9 @@ function WalkinDetail({ item, editable, dayClosed, isPast, held, onAssign, onMov
   const assignOrExplain = editable ? onAssign : () => toast.info(seatNoteFor({ item, isPast, dayClosed, held }) || '這筆訂位目前不能在這裡配桌')
   const act = useBookingActions(b, { onAssign: assignOrExplain, onMove: onMoveTable })
   const { show } = act
-  const handoff = useHandoff()
   const [editingBooking, setEditingBooking] = useState(false)
   const [detail, setDetail] = useState(false)
-  const note = b.notes?.text || (typeof b.notes === 'string' ? b.notes : '')
   const tags = [b.notes?.pet && '寵物', b.notes?.child && '兒童', b.notes?.mobility && '行動不便'].filter(Boolean)
-  const pendingTasks = (handoff.tasks || []).filter(t => t?.bookingId === b.id && t?.status === 'pending').length
   const phone = formatPhone(b.phone)
 
   const seatNote = seatNoteFor({ item, isPast, dayClosed, held })
@@ -596,8 +594,7 @@ function WalkinDetail({ item, editable, dayClosed, isPast, held, onAssign, onMov
             {tags.map(t => <span key={t} className="rounded px-1.5 py-0.5 bg-white text-chicken-brown font-semibold ring-1 ring-inset ring-chicken-brown/15">{t}</span>)}
           </p>
         )}
-        {note && <p>「{note}」</p>}
-        {pendingTasks > 0 && <p className="font-bold text-amber-900">交班待辦 {pendingTasks} 筆（在現場頁「交班」處理）</p>}
+        <BookingNote booking={b} full />
       </div>
 
       {/* 排位動作 */}
@@ -633,11 +630,6 @@ function WalkinDetail({ item, editable, dayClosed, isPast, held, onAssign, onMov
         {show.edit && (
           <button type="button" onClick={() => setEditingBooking(true)} className={`${BTN} bg-white border border-chicken-brown/15 text-chicken-brown`}>
             <Pencil size={15} aria-hidden="true" />{b.status === 'arrived' ? '改人數／備註' : '編輯'}
-          </button>
-        )}
-        {handoff.canWrite && (
-          <button type="button" onClick={() => handoff.openTask({ bookingId: b.id })} className={`${BTN} bg-white border border-chicken-brown/15 text-chicken-brown`}>
-            <Plus size={15} aria-hidden="true" />交班事項
           </button>
         )}
         {/* 更多：「訂位詳情」所有角色都有，所以這顆永遠在 */}

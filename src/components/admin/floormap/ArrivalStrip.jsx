@@ -39,6 +39,7 @@ import { formatDate } from '../../../utils/timeSlots'
 import { isArriveEligible, isPreassignArriveEligible, ARRIVE_WINDOW_BEFORE_MIN, ARRIVE_WINDOW_AFTER_MIN } from './FloorMap'
 import GlyphText from '../../ui/GlyphText'
 import { formatPhone } from '../../../utils/phoneFormat'
+import { NoteMark } from '../../booking/BookingNote'
 import { seatedText } from '../../../utils/seatFeedback'
 import { SEAT_PRIMARY, SEAT_SECONDARY } from '../ops/seatButtons'
 
@@ -352,6 +353,7 @@ export default function ArrivalStrip({ tables, bookings, onSelectTable, onArrive
                       {booking.timeSlot}
                     </span>
                     <span className="text-sm font-bold text-chicken-brown truncate max-w-[7rem]">{booking.name}</span>
+                    <NoteMark booking={booking} />
                     {phoneFull(booking.phone) && <span data-testid="phone-full" className="text-xs font-bold text-chicken-brown/70 tabular-nums whitespace-nowrap shrink-0 -ml-1">{phoneFull(booking.phone)}</span>}
                     <span className="text-[11px] font-bold text-chicken-brown/50 tabular-nums whitespace-nowrap">{booking.guests} 位</span>
                     <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 bg-amber-100 text-amber-800"
@@ -394,6 +396,7 @@ export default function ArrivalStrip({ tables, bookings, onSelectTable, onArrive
                     {booking.timeSlot}
                   </span>
                   <span className="text-sm font-bold text-chicken-brown truncate max-w-[7rem]">{booking.name}</span>
+                  <NoteMark booking={booking} />
                   {phoneFull(booking.phone) && <span data-testid="phone-full" className="text-xs font-bold text-chicken-brown/70 tabular-nums whitespace-nowrap shrink-0 -ml-1">{phoneFull(booking.phone)}</span>}
                   <span
                     className={`text-[11px] font-bold whitespace-nowrap ${crossFloor ? 'text-chicken-brown/70' : 'text-chicken-brown/50'}`}

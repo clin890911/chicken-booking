@@ -3,7 +3,6 @@ import { createRoot } from 'react-dom/client'
 import { act } from 'react'
 const state = vi.hoisted(() => ({ owner: 'staff-a', can: () => true }))
 vi.mock('../../src/contexts/AuthContext', () => ({ useAuth: () => ({ user: { email: state.owner }, can: state.can, usingFirebase: false }) }))
-vi.mock('../../src/contexts/HandoffContext', () => ({ HandoffProvider: ({children}) => children }))
 vi.mock('../../src/components/ui/Toast', () => ({ useToast: () => ({ error:vi.fn(),success:vi.fn(),warning:vi.fn(),info:vi.fn() }) }))
 vi.mock('../../src/services/telegramService', () => ({ notifyWaitlistCreated: vi.fn(), notifyWaitlistSeated: vi.fn() }))
 import { BookingProvider, useBooking } from '../../src/contexts/BookingContext'

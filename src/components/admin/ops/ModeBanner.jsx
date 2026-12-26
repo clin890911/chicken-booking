@@ -5,6 +5,7 @@ import { conflictLine } from '../../../utils/preassignOverride'
 import { formatBookingTables, bookingTableNumbers } from '../../../utils/bookingTables'
 import { isQuickFixMove } from '../../../services/seatingService'
 import RiskAck from './RiskAck'
+import BookingNote from '../../booking/BookingNote'
 import { SEAT_PRIMARY, SEAT_SECONDARY, SEAT_RISK } from './seatButtons'
 // 現場營運的「模式 banner」：指派 / 候位入座 / 立即帶位 / 換桌 / 團體改派桌位
 // 指派類模式帶二步確認列與預配衝突警告；模式靠圖示＋標題文字分辨（C 包起不再用五種底色，見下方 TASK）。
@@ -127,6 +128,7 @@ export default function ModeBanner({ layout = 'top', tables = [], onLocateSugges
             <div className="mt-1 text-xs opacity-90">{writeNote}</div>
           </header>
           <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+            <BookingNote booking={mode.booking || mode.wait} full />
             {isArrive && mode.reseatFrom?.length > 0 && <p data-testid="arrive-reseat-from" className="text-sm font-bold bg-amber-100 text-amber-900 px-3 py-2 rounded-lg">原預配 {mode.reseatFrom.join(' + ')} 被佔 · 換一張空桌</p>}
             {mode.replacing && <p className="text-sm text-chicken-brown/80">原配桌 {formatBookingTables(mode.booking)} · 確認成功前保留</p>}
             {mode.booking?.status === 'arrived' && <p data-testid="move-source-note" className="text-sm text-chicken-brown/60">{moveSourceNote(mode.booking, tables)}</p>}
@@ -348,6 +350,7 @@ export default function ModeBanner({ layout = 'top', tables = [], onLocateSugges
           )}
         </header>
         <div className="flex-1 min-h-0 overflow-y-auto p-4 space-y-3">
+          <BookingNote booking={mode.booking || mode.wait} full />
           <p className="text-xs text-chicken-brown/55">點一張可選的桌 → 下方確認</p>
           {CONFIRMABLE.includes(mode.type) && (
             mode.suggestion ? (

@@ -1,4 +1,3 @@
-import { useHandoff } from '../../../contexts/HandoffContext'
 import { useState, useEffect } from 'react'
 import { Modal, Input, Select } from '../../ui'
 import { useToast, useConfirm } from '../../ui/Toast'
@@ -22,6 +21,7 @@ import { isPreassignArriveEligible } from './FloorMap'
 import { splitSuffix } from '../../../utils/partySplit'
 import { formatPhone } from '../../../utils/phoneFormat'
 import EditBookingModal from '../../booking/EditBookingModal'
+import BookingNote from '../../booking/BookingNote'
 import { X } from 'lucide-react'
 import GlyphText from '../../ui/GlyphText'
 import RiskAck, { RISK_ACK_TEXT } from '../ops/RiskAck'
@@ -67,7 +67,6 @@ function addDaysStr(dateStr, n) {
 }
 
 export default function TableDrawer({ table: storedTable, booking, preassign, groupHold, onClose, onStartMove, onArriveReseat = null, onReseatBatch, onGroupMove, onGroupAdd, onWaitlistSeated, mode }) {
-  const handoff=useHandoff()
   const { can } = useAuth()
   const toast = useToast()
   const confirmDialog = useConfirm()
@@ -362,6 +361,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
             <div className="flex justify-between"><span className="text-chicken-brown/60">客人</span><span className="font-bold">{booking.name}</span></div>
             <div className="flex justify-between"><span className="text-chicken-brown/60">電話</span><span className="tabular-nums">{formatPhone(booking.phone)}</span></div>
             <div className="flex justify-between"><span className="text-chicken-brown/60">人數</span><span>{booking.guests} 位{splitSuffix(booking)}</span></div>
+            <BookingNote booking={booking} full />
             {isCombo && (
               <div className="rounded-lg bg-amber-50 border border-amber-200 px-2.5 py-1.5 text-xs font-bold text-amber-800">
                 併桌（{bookingTables.length} 桌）：{bookingTables.join(' + ')}
@@ -409,11 +409,6 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
                 </>
               )
             })()}
-            {booking.notes?.text && (
-              <div className="mt-2 px-3 py-2 bg-chicken-cream rounded-lg text-xs text-chicken-brown italic">
-                「{booking.notes.text}」
-              </div>
-            )}
             <div className="flex flex-wrap gap-1.5 mt-2">
               {booking.notes?.pet && <span className="text-[11px] bg-chicken-yellow/15 text-chicken-yellow px-2 py-0.5 rounded-full">寵物</span>}
               {booking.notes?.child && <span className="text-[11px] bg-chicken-green/15 text-chicken-green px-2 py-0.5 rounded-full">兒童</span>}
@@ -469,6 +464,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
           // 抽屜再用橘色會變成同一件事兩種顏色，店員得各記一套。
           <div className="px-3 py-2 bg-blue-50 border border-dashed border-blue-300 rounded-lg text-xs">
             <span className="font-bold text-blue-800">預配給 {preassign.name} · {preassign.guests} 位{preassign.timeSlot ? ` · ${preassign.timeSlot}` : ''}</span>
+            <BookingNote booking={preassign} full className="mt-1.5" />
             {/* 店主 2026-11-29：說明太長。只留一句「現在帶別組」的結果；預訂會不會解除由候選名單每顆「預訂」鈕自己標明。 */}
             <p className="text-[11px] text-blue-800/70 mt-0.5">
               {nowConflicts().some(c => c.booking.id === preassign.id && c.willRelease)
@@ -554,10 +550,6 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
 
       </div>
 
-      {handoff.canWrite && <div className="px-5 py-2 flex gap-2">
-        <button className="min-h-[44px] px-3 border rounded-lg text-xs" onClick={()=>handoff.openTask({tableNumber:String(table.number)})}>＋ 桌位交班</button>
-        {booking&&<button className="min-h-[44px] px-3 border rounded-lg text-xs" onClick={()=>handoff.openTask({bookingId:booking.id,tableNumber:String(table.number)})}>＋ 客人交班</button>}
-      </div>}
       {/* Action 按鈕 */}
       {canEdit && (
         <div className="px-5 pb-5 border-t border-chicken-brown/10 pt-3 space-y-2">

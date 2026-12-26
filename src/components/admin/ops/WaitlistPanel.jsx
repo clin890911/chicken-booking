@@ -3,7 +3,6 @@ import { useAuth } from '../../../contexts/AuthContext'
 import { seatingPerms } from '../../../utils/seatingPerms'
 import { waitlistDay, formatEstWait } from '../../../services/waitlistService'
 import { todayStr } from '../../../utils/timeSlots'
-import { commandId } from '../../../services/handoffService'
 import { useState, useMemo, useRef, useEffect } from 'react'
 import { Modal, Input } from '../../ui'
 import { useToast, useConfirm } from '../../ui/Toast'
@@ -15,6 +14,8 @@ import HonorificNameField, { composeName, DEFAULT_TITLE } from './HonorificNameF
 import WaitlistHistorySheet from './WaitlistHistorySheet'
 import FloatingPhoneKeypad from './FloatingPhoneKeypad'
 import { X } from 'lucide-react'
+
+const commandId = () => crypto.randomUUID()
 
 // 候位人數上限與散客後台相同（200，見 GuestCountField／PartySizeField）；線上訂位的 12 人上限不在這裡。
 // 超過單桌常見容量（12）＝大組，入座時需併桌（seatingService 的候位入座已支援併桌）。

@@ -15,7 +15,6 @@ vi.mock('../../src/components/admin/ops/OpsRail', () => ({ default: ({ activeTab
 vi.mock('../../src/components/admin/floormap/TableDrawer', () => ({ default: () => null }))
 vi.mock('../../src/components/admin/floormap/ArrivalStrip', () => ({ default: () => null }))
 vi.mock('../../src/components/admin/ops/OpsLogModal', () => ({ default: () => null }))
-vi.mock('../../src/components/admin/ops/HandoffPanel', () => ({ default: () => null }))
 vi.mock('../../src/components/admin/LayoutEditor', () => ({ default: () => null }))
 vi.mock('../../src/components/booking/BookingDetailSheet', () => ({ default: () => null }))
 const OperationsView = (await import('../../src/components/admin/OperationsView')).default

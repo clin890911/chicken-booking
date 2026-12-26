@@ -16,7 +16,6 @@ vi.mock('../../src/contexts/AuthContext', async (importOriginal) => {
   return { ...actual, useAuth: () => ({ can: () => true }) }
 })
 vi.mock('../../src/components/ui/Toast', () => ({ useToast: () => toast, useConfirm: () => confirmFn }))
-vi.mock('../../src/contexts/HandoffContext', () => ({ useHandoff: () => ({ canWrite: false }) }))
 
 const BookingCard = (await import('../../src/components/booking/BookingCard')).default
 const GroupTodayCard = (await import('../../src/components/admin/ops/GroupTodayCard')).default

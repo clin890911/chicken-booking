@@ -139,13 +139,13 @@ describe('現場頁 × 角色：kitchen 無任何寫入入口、其他三角色�
     }
   })
 
-  it('kitchen：切到摘要、點桌開抽屜 — 抽屜裡沒有任何動作鈕（散客入座／清桌／維修／交班）', () => {
+  it('kitchen：切到摘要、點桌開抽屜 — 抽屜裡沒有任何動作鈕（散客入座／清桌／維修）', () => {
     currentRole = 'kitchen'
     render()
     click(btns().find(b => b.textContent.trim().startsWith('摘要')))
     const t105 = btns().find(b => b.textContent.startsWith('105'))
     click(t105)
-    for (const t of ['散客直接入座', '設不可用', '維修停用', '清桌完成', '客人到了', '取消訂位', '桌位交班', '客人交班']) {
+    for (const t of ['散客直接入座', '設不可用', '維修停用', '清桌完成', '客人到了', '取消訂位']) {
       expect(has(t), t).toBe(false)
     }
   })

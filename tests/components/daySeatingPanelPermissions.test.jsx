@@ -81,7 +81,6 @@ describe('DaySeatingPanel × 角色', () => {
     expect(btn('訂位詳情（顧客紀錄）')).toBeTruthy()
     expect(btn('編輯')).toBeUndefined()
     expect(btn('取消訂位')).toBeUndefined()
-    expect(btn('交班事項')).toBeUndefined()
 
     // 選中已配桌那筆：沒有改桌／取消配桌
     act(() => { rowOf('已配桌客').click() })
