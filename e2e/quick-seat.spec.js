@@ -220,11 +220,7 @@ test('現場：「沿用上一組」不可把上一組的過敏註記帶給下�
 
 test('現場：不選人數，點桌就能入座；之後在抽屜補填人數', async ({ page }) => {
   await loginToOps(page)
-  // 借建議桌拿一張可用的桌號，再重新整理回到「人數未選」
-  await page.getByRole('button', { name: '2 位', exact: true }).click()
-  const tableNo = await readSuggestedTable(page)
-  await page.getByRole('button', { name: '2 位', exact: true }).click()
-  await page.reload()
+  const tableNo = '103'
   const seat = page.getByTestId('walkin-seat')
   await expect(seat).toHaveText('請先選桌')
 

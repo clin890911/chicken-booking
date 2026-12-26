@@ -96,6 +96,15 @@ describe('不選人數直接入座（店主 2026-12-26）', () => {
     expect(seatBtn().textContent).toBe('席數不足 · 再加一桌')
   })
 
+  it('人數未選時小孩「＋」鎖住，不會默默變成 1 位', () => {
+    mount(<Harness initialGuests={0} />)
+    const plus = [...node.querySelectorAll('button')].find(b => /小孩人數/.test(b.getAttribute('aria-label') || '') && /加|增|＋|\+/.test(b.getAttribute('aria-label') + b.textContent))
+    expect(plus).toBeTruthy()
+    expect(plus.disabled).toBe(true)
+    click(node.querySelector('button[aria-label="3 位"]'))
+    expect(plus.disabled).toBe(false)
+  })
+
   it('有預配警示時，沒選人數也一樣要先勾選', () => {
     mount(<Harness initialGuests={0} warning={{ text: 'x', lines: ['x'] }} />)
     expect(seatBtn().disabled).toBe(true)

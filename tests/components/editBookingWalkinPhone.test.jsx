@@ -38,6 +38,14 @@ describe('EditBookingModal：現場訂位電話選填', () => {
     expect(ctx.updateBooking).toHaveBeenCalledWith('B1', expect.objectContaining({ phone: '', source: 'walkin' }))
   })
 
+  it('原本有電話、被清空 → 可存，但鈕上講明', () => {
+    render({ ...base, source: 'online', phone: '0912345678' })
+    const input = document.querySelector('input[type="tel"]')
+    act(() => { Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value').set.call(input, ''); input.dispatchEvent(new Event('input', { bubbles: true })) })
+    expect(saveBtn().textContent).toBe('儲存變更 · 電話已清空')
+    expect(saveBtn().disabled).toBe(false)
+  })
+
   it('來源＝電話、電話空白 → 也可直接儲存', () => {
     render({ ...base, source: 'phone' })
     expect(saveBtn().textContent).toBe('儲存變更')

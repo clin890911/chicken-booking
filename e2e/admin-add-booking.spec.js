@@ -137,6 +137,7 @@ test('新增訂位：公休日整天仍不可選（線上已關放行不含公�
 
 test('沒拿到電話也能登記訂位（來源＝電話）', async ({ page }) => {
   await page.goto('/login')
+  await page.getByPlaceholder('your@email.com').fill('berrylin0911@gmail.com')
   await page.getByRole('button', { name: /模擬登入/ }).click()
   await expect(page).toHaveURL(/\/admin/)
   await page.getByRole('button', { name: /新增/ }).click()

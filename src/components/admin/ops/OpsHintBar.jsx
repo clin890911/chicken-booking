@@ -25,12 +25,12 @@ const LEVEL_CLS = {
 
 // 「將到 3 組 · 10 人」：label 小字、主數字大字、單位與人數小字
 // people＝實際客數（· N 人）；seats＝空位容量（· 可坐 N 位），兩者擇一。
-function Figure({ label, value, unit, people, seats, small = 'text-chicken-brown/60' }) {
+function Figure({ label, value, unit, people, seats, small = 'text-chicken-brown/60', approx = false }) {
   return (
     <span className="inline-flex items-baseline gap-0.5 whitespace-nowrap">
       <span className={`text-sm phone:text-xs font-semibold ${small}`}>{label}</span>
       <span className="text-xl phone:text-base font-bold tabular-nums leading-none">{value}</span>
-      <span className={`text-sm phone:text-xs font-semibold ${small}`}>{unit}{people != null ? ` · ${people} 人` : ''}{seats != null ? ` · 可坐 ${seats} 位` : ''}</span>
+      <span className={`text-sm phone:text-xs font-semibold ${small}`}>{unit}{people != null ? ` · ${approx ? '約 ' : ''}${people} 人` : ''}{seats != null ? ` · 可坐 ${seats} 位` : ''}</span>
     </span>
   )
 }
@@ -64,7 +64,7 @@ export default function OpsHintBar({ tablePresentation = null, onOpenUpcoming, o
       <div role="group" aria-label="全店概況" className="flex items-center gap-2.5 min-h-[44px] phone:min-h-[32px] flex-none">
         <span data-stat="vacant" className="text-emerald-800"><Figure label="可入座" value={stats.vacant} unit="桌" seats={stats.vacantSeats} /></span>
         <span aria-hidden className="h-5 w-px bg-chicken-brown/15" />
-        <span data-stat="dining"><Figure label="用餐中" value={stats.dining} unit="桌" people={stats.occSeats} /></span>
+        <span data-stat="dining"><Figure label="用餐中" value={stats.dining} unit="桌" people={stats.occSeats} approx={stats.occUnknown > 0} /></span>
       </div>
       {/* 有事才出現：數字 0 的不列；全部是 0 → 這一段不渲染（不留空白） */}
       {alerts.length > 0 && (

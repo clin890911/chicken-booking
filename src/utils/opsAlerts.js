@@ -4,6 +4,7 @@
 // 取捨：原本頂端有兩處數字——「全店」六格統計列＋OpsHintBar 提示列，一半互相重複
 // （可入座＝樓層鈕「可坐 N」、待清＝提示列、候位＝候位籤徽章），用餐中／在席人數看了也不會採取動作。
 // 現在只留一條「需要處理」：數字是 0 的不出現；全部是 0 → 整條不渲染（平常完全不顯示）。
+import { isGuestsUnknown } from './partySplit'
 import { diffMin, stageOf } from './diningStage'
 import { dayPhase } from './dayPhase'
 import { diningTablePresentation } from './tableStatus'
@@ -87,6 +88,7 @@ export function computeStoreStats({ tables = [], bookings = [], waitlist = [], t
   const bookingById = {}
   bookings.forEach(b => { if (b.id) bookingById[b.id] = b })
   let occSeats = 0
+  let occUnknown = 0 // 用餐中「人數未填」的組數：occSeats 含它們暫記的席數，畫面要寫「約 N 人」
   tables.forEach(storedTable => {
     const t = diningTablePresentation(storedTable, bookingById[storedTable.currentBookingId], tables)
     // 維修/停用只剔除「空著的」桌；有客人的桌（跨午夜進維修窗等不一致狀態）必須照常計入。
@@ -97,7 +99,10 @@ export function computeStoreStats({ tables = [], bookings = [], waitlist = [], t
       const b = t.currentBookingId ? bookingById[t.currentBookingId] : null
       if (b) {
         const isExtra = (b.extraTableIds || []).map(String).includes(String(t.number)) && String(b.assignedTableId) !== String(t.number)
-        if (!isExtra) occSeats += Number(b.guests) || t.capacity
+        if (!isExtra) {
+          occSeats += Number(b.guests) || t.capacity
+          if (isGuestsUnknown(b)) occUnknown += 1
+        }
       } else {
         occSeats += t.capacity
       }
@@ -110,6 +115,7 @@ export function computeStoreStats({ tables = [], bookings = [], waitlist = [], t
     dining: counts.dining,
     cleaning: counts.cleaning,
     occSeats,
+    occUnknown,
     waitlist: activeWaitlistCount(waitlist),
     waitlistPeople: sumGuests(activeWaitlist(waitlist), 'partySize'),
     soon: pulse?.soon?.length || 0,

@@ -80,6 +80,8 @@ export default function EditBookingModal({ booking, onClose }) {
     !timeSlot && '時段',
   ]).filter(Boolean)
   const valid = missing.length === 0
+  // 原本有電話卻被清空：可以存，但在鈕上講明（清掉後客人無法用電話查改自己的訂位）
+  const phoneCleared = !seated && !!booking.phone?.trim() && !phone.trim()
 
   // 桌位預告（與 updateByStaff 同口徑：主桌＋併桌副桌的擠一擠上限，capacity.squeezeSeats）
   const heldNums = bookingTableNumbers(booking)
@@ -246,7 +248,7 @@ export default function EditBookingModal({ booking, onClose }) {
         <>
           <Button variant="secondary" onClick={onClose} disabled={busy}>取消</Button>
           <Button onClick={handleSave} disabled={!valid || busy}>
-            {busy ? '儲存中...' : valid ? '儲存變更' : `還差：${missing.join('、')}`}
+            {busy ? '儲存中...' : valid ? (phoneCleared ? '儲存變更 · 電話已清空' : '儲存變更') : `還差：${missing.join('、')}`}
           </Button>
         </>
       }

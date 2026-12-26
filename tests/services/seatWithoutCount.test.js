@@ -6,6 +6,7 @@ import * as bookingService from '../../src/services/bookingService'
 import * as customerService from '../../src/services/customerService'
 import { buildBookingUpsertData } from '../../functions/lib/dataProjection.js'
 import { guestsLabel, knownGuests } from '../../src/utils/partySplit'
+import { computeStoreStats } from '../../src/utils/opsAlerts'
 import { buildBookingsCSV } from '../../src/utils/exportData'
 
 const NOW = new Date('2026-06-15T12:00:00')
@@ -50,6 +51,13 @@ describe('不選人數入座', () => {
     expect(get(b.id)).toMatchObject({ assignedTableId: '107', guests: 4, guestsUnknown: true })
     expect(seating.undoSeatedMove(snap, ['107']).ok).toBe(true)
     expect(get(b.id)).toMatchObject({ assignedTableId: '103', guests: 6, guestsUnknown: true })
+  })
+  it('在席統計：席數照算，並回報未填組數（畫面寫「約 N 人」）；補填後歸零', () => {
+    const b = seat()
+    const stats = () => computeStoreStats({ tables: tableService.listAll(), bookings: bookingService.listAll(), today: '2026-06-15' })
+    expect(stats()).toMatchObject({ dining: 1, occSeats: 6, occUnknown: 1 })
+    bookingService.updateByStaff(b.id, { guests: 2 })
+    expect(stats()).toMatchObject({ occSeats: 2, occUnknown: 0 })
   })
   it('雲端寫入保留標記（true／false 都過）', () => {
     expect(buildBookingUpsertData(seat(), null)).toMatchObject({ guests: 6, guestsUnknown: true })
