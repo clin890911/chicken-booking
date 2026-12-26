@@ -634,6 +634,23 @@ export function BookingProvider({ children }) {
     if (r?.ok) { refresh(); syncCloudSoon() }
     return r
   }
+  // 用餐中改回待到（按錯「到了」、8 秒復原已過）與它自己的復原，見 seatingService.revertArrival
+  const revertArrival = (bookingId) => {
+    const r = seatingService.revertArrival(bookingId)
+    if (r?.ok) { refresh(); syncCloudSoon() }
+    return r
+  }
+  const undoRevertArrival = (snapshot) => {
+    const r = seatingService.undoRevertArrival(snapshot)
+    if (r?.ok) { refresh(); syncCloudSoon() }
+    return r
+  }
+  // 恢復已取消的訂位：改回待到、未配桌（見 seatingService.restoreCancelledBooking）
+  const restoreCancelledBooking = (bookingId) => {
+    const r = seatingService.restoreCancelledBooking(bookingId)
+    if (r?.ok) { refresh(); syncCloudSoon() }
+    return r
+  }
   // 「一鍵釋出」復原：把整組桌（含併桌的額外桌）重新入座
   const reseatBookingTables = (bookingId) => {
     const r = seatingService.reseatBookingTables(bookingId)
@@ -1032,7 +1049,7 @@ export function BookingProvider({ children }) {
     backgroundImages: settings.floorPlan?.backgroundImages,
     // 入座／換桌／復原類動作：失敗時 error 換成店員看得懂的句子（原文在 rawError；ok／code 不動），見 utils/seatErrorText。
     // 2026-11 B 包留尾：團體梯次系列、清桌、離席後釋出也一起轉（同一個失敗句不該因入口不同而一個友善、一個原文）。
-    ...withFriendlyErrors({ assignBookingToTable, assignBookingTablesMulti, seatBooking, seatBookingAllTables, undoSeatPreassigned, assignAndSeatBooking, undoSeatBooking, reseatBookingTables, checkoutBooking, undoCheckoutBooking, finalizeBooking, undoClearTable, cancelBooking, undoCancelBooking, walkInSeat, walkInSeatMulti, undoWalkInSeat, moveTable, replacePendingBookingTables, replaceSeatedBookingTables, undoSeatedMove,
+    ...withFriendlyErrors({ assignBookingToTable, assignBookingTablesMulti, seatBooking, seatBookingAllTables, undoSeatPreassigned, assignAndSeatBooking, undoSeatBooking, revertArrival, undoRevertArrival, restoreCancelledBooking, reseatBookingTables, checkoutBooking, undoCheckoutBooking, finalizeBooking, undoClearTable, cancelBooking, undoCancelBooking, walkInSeat, walkInSeatMulti, undoWalkInSeat, moveTable, replacePendingBookingTables, replaceSeatedBookingTables, undoSeatedMove,
       clearTable, releaseCheckedOutTables,
       seatGroupBatch, undoSeatGroupBatch, checkoutGroupBatch, releaseGroupBatch, undoReleaseGroupBatch, seatNextBatchOnTable, undoSeatNextBatchOnTable, finalizeGroup, cancelGroup, reseatGroupBatchTable,
       checkoutGroupTable, undoGroupCheckout, clearGroupTable, undoClearGroupTable, moveGroupTable, addGroupBatchTable, undoAddGroupBatchTable, undoReseatGroupBatchTable, undoMoveGroupTable }),

@@ -55,9 +55,11 @@ describe('今日篩選：與舊版單選等價', () => {
     }
   }
 
-  it('搜尋與篩選疊加，結果同舊版', () => {
+  it('搜尋與篩選疊加，結果同舊版（唯一差別：有搜尋字時今天已取消的也找得到，才能恢復）', () => {
     for (const q of ['客1', '0912', '101', 'b3', '  ']) {
-      expect(ids(filterTodayBookings(BOOKINGS, TODAY, defaultTodayFilter(), q))).toEqual(ids(legacyBookings(BOOKINGS, TODAY, 'all', true, q)))
+      const got = filterTodayBookings(BOOKINGS, TODAY, defaultTodayFilter(), q)
+      expect(ids(got.filter(b => b.status !== 'cancelled'))).toEqual(ids(legacyBookings(BOOKINGS, TODAY, 'all', true, q)))
+      if (!q.trim()) expect(got.some(b => b.status === 'cancelled')).toBe(false)
     }
   })
 })

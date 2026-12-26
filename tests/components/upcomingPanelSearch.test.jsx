@@ -61,19 +61,27 @@ describe('UpcomingPanel 搜尋＋完整電話', () => {
     expect(cards()).toEqual(['b', 'a', 'c'])
   })
 
-  it('卡片顯示完整格式化電話（純文字，撥號只走更多裡的「撥打電話」，避免兩個撥號熱區相鄰誤撥）；無電話不顯示', () => {
+  it('卡片顯示完整格式化電話（純文字；撥號鈕 2026-12-26 拿掉）；無電話不顯示', () => {
     render(data())
     const phone = id => container.querySelector(`[data-booking-id="${id}"] [data-testid="phone-full"]`)
     expect(phone('a').textContent).toBe('0912-345-678')
     expect(phone('a').tagName).toBe('SPAN')
     expect(phone('a').getAttribute('href')).toBeNull()
-    const telLinks = container.querySelectorAll('[data-booking-id="a"] a[href^="tel:"]')
-    expect(telLinks).toHaveLength(1)
-    expect(telLinks[0].textContent).toContain('撥打電話') // 2026-10-17：撥號收進「⋯ 更多」
-    expect(telLinks[0].getAttribute('href')).toBe('tel:0912345678')
+    expect(container.querySelector('a[href^="tel:"]')).toBeNull()
     expect(phone('b').textContent).toBe('0922-111-999')
     expect(phone('c')).toBeNull()
     expect(container.querySelector('[data-testid="phone-tail"]')).toBeNull()
+  })
+
+  it('今天已取消的平常不列，搜尋名字／電話才出現並可「恢復訂位」；就算今天只剩取消的也有搜尋框', () => {
+    render([bk({ id: 'z', name: '高先生', phone: '0955123123', status: 'cancelled' })])
+    expect(cards()).toEqual([])
+    setValue(input(), '高')
+    expect(cards()).toEqual(['z'])
+    expect(container.querySelector('[data-section="cancelled"]').textContent).toContain('今天已取消（1 組）')
+    expect([...container.querySelectorAll('button')].some(b => b.textContent === '恢復訂位')).toBe(true)
+    setValue(input(), '123123'); expect(cards()).toEqual(['z'])
+    setValue(input(), '王'); expect(cards()).toEqual([])
   })
 
   it('未配桌卡片：淡琥珀外框＋「● 未配桌」標示；已配桌的沒有', () => {

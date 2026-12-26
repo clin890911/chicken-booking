@@ -31,6 +31,9 @@
 //   ② 防連點：同一張 chip 600ms 內重按無效（逐張計時，按另一位的「到了」不受影響）；處理中（確認框開著）全列無效，
 //      另有逾時保底（BUSY_MAX_MS），確認框萬一沒結束也不會永遠卡住。確認卡的「復原」出現後 800ms 內不吃點擊。
 //   ③ chip 最寬＝列寬，資訊區可截斷、「到了」鈕不縮：iPad 直向（列寬約 380px）鈕完整露出，不再只露 11px。
+// 八版（2026-12-26 前台實走）：iPad 直放時一行塞不下，姓名被壓到 0–16px（看不到是誰）。直向改兩行——
+//   第一行 時段＋姓名＋備註／遲到、第二行 電話＋桌號＋人數＋標籤；兩行字高仍小於「到了」鈕的 44px，列高不變、不吃地圖。
+//   橫向維持一行。姓名不可再縮（shrink-0＋max-w 7rem 截長名）；電話照舊完整。
 //   ④ disabled（選桌模式中）：列照樣佔位、看得到名單（地圖尺寸不因模式改變），但整列 inert 不可按。
 import { useState, useEffect, useRef } from 'react'
 import { preassignTakenByOthers, SEATED_UNDO_MS } from '../../../utils/arriveSeat'
@@ -45,6 +48,10 @@ import { SEAT_PRIMARY, SEAT_SECONDARY } from '../ops/seatButtons'
 
 // 遲到判定沿用 UpcomingPanel/BookingCard 既有口徑（graceMin=15，見 utils/bookingPulse.js）。
 const LATE_GRACE_MIN = 15
+
+// 資訊區：橫向一行、直向兩行（INFO 內固定兩個 LINE）
+const INFO = 'flex items-center gap-2 min-w-0 overflow-hidden portrait:flex-col portrait:items-start portrait:gap-0'
+const LINE = 'flex items-center gap-2 min-w-0 max-w-full'
 
 // 完整電話（Barry 2026-10-17：iPad 上電話一律完整顯示，不再只秀末 3 碼）：同名「陳先生」靠它分辨、
 // 也能直接照著撥；whitespace-nowrap＋shrink-0 不截斷（姓名才 truncate）；無電話不顯示。
@@ -348,23 +355,23 @@ export default function ArrivalStrip({ tables, bookings, onSelectTable, onArrive
                   className={`flex items-center gap-2 shrink-0 max-w-full cursor-pointer rounded-full border-2 pl-3 pr-1.5 py-1 transition-colors
                     ${late ? 'bg-chicken-red/5 border-chicken-red/40' : 'bg-white border-chicken-brown/15 hover:border-chicken-brown/30'}`}
                 >
-                  <span className="flex items-center gap-2 min-w-0 overflow-hidden">
-                    <span className={`tabular-nums text-xs font-bold ${late ? 'text-chicken-red' : 'text-chicken-brown'}`}>
-                      {booking.timeSlot}
-                    </span>
-                    <span className="text-sm font-bold text-chicken-brown truncate max-w-[7rem]">{booking.name}</span>
-                    <NoteMark booking={booking} />
-                    {phoneFull(booking.phone) && <span data-testid="phone-full" className="text-xs font-bold text-chicken-brown/70 tabular-nums whitespace-nowrap shrink-0 -ml-1">{phoneFull(booking.phone)}</span>}
-                    <span className="text-[11px] font-bold text-chicken-brown/50 tabular-nums whitespace-nowrap">{booking.guests} 位</span>
-                    <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 bg-amber-100 text-amber-800"
-                      title="還沒配桌：按到了在桌況圖選一張空桌，確認即入座">
-                      未配桌
-                    </span>
-                    {late && (
-                      <span className="text-[10px] font-bold text-white bg-chicken-red px-1.5 py-0.5 rounded-full shrink-0">
-                        遲到
+                  <span data-testid="arrival-info" className={INFO}>
+                    <span className={LINE}>
+                      <span className={`tabular-nums text-xs font-bold shrink-0 ${late ? 'text-chicken-red' : 'text-chicken-brown'}`}>
+                        {booking.timeSlot}
                       </span>
-                    )}
+                      <span data-testid="arrival-name" className="text-sm font-bold text-chicken-brown truncate max-w-[7rem] shrink-0">{booking.name}</span>
+                      <NoteMark booking={booking} />
+                      {late && <span className="text-[10px] font-bold text-white bg-chicken-red px-1.5 py-0.5 rounded-full shrink-0">遲到</span>}
+                    </span>
+                    <span className={LINE}>
+                      {phoneFull(booking.phone) && <span data-testid="phone-full" className="text-xs font-bold text-chicken-brown/70 tabular-nums whitespace-nowrap shrink-0 landscape:-ml-1">{phoneFull(booking.phone)}</span>}
+                      <span className="text-[11px] font-bold text-chicken-brown/50 tabular-nums whitespace-nowrap">{booking.guests} 位</span>
+                      <span className="text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 bg-amber-100 text-amber-800"
+                        title="還沒配桌：按到了在桌況圖選一張空桌，確認即入座">
+                        未配桌
+                      </span>
+                    </span>
                   </span>
                   <button
                     type="button"
@@ -391,32 +398,32 @@ export default function ArrivalStrip({ tables, bookings, onSelectTable, onArrive
                 className={`flex items-center gap-2 shrink-0 max-w-full cursor-pointer rounded-full border-2 pl-3 pr-1.5 py-1 transition-colors
                   ${late ? 'bg-chicken-red/5 border-chicken-red/40' : 'bg-white border-chicken-brown/15 hover:border-chicken-brown/30'}`}
               >
-                <span className="flex items-center gap-2 min-w-0 overflow-hidden">
-                  <span className={`tabular-nums text-xs font-bold ${late ? 'text-chicken-red' : 'text-chicken-brown'}`}>
-                    {booking.timeSlot}
-                  </span>
-                  <span className="text-sm font-bold text-chicken-brown truncate max-w-[7rem]">{booking.name}</span>
-                  <NoteMark booking={booking} />
-                  {phoneFull(booking.phone) && <span data-testid="phone-full" className="text-xs font-bold text-chicken-brown/70 tabular-nums whitespace-nowrap shrink-0 -ml-1">{phoneFull(booking.phone)}</span>}
-                  <span
-                    className={`text-[11px] font-bold whitespace-nowrap ${crossFloor ? 'text-chicken-brown/70' : 'text-chicken-brown/50'}`}
-                    title={crossFloor ? `此桌在 ${table.floor}，點選會自動切換樓層` : undefined}
-                  >
-                    {crossFloor ? `${table.floor} ${label}` : label}
-                  </span>
-                  <span data-testid="arrival-guests" className="text-[11px] font-bold text-chicken-brown/50 tabular-nums whitespace-nowrap shrink-0">{booking.guests} 位</span>
-                  {preassigned && (
-                    <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
-                      taken ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}
-                      title={taken ? `${label} 此刻有別組：按「到了 · 換桌」選一張空桌，確認即入座` : '預配：桌子沒鎖，按到了直接入座'}>
-                      {taken ? '預配·桌被佔' : '預配'}
+                <span data-testid="arrival-info" className={INFO}>
+                  <span className={LINE}>
+                    <span className={`tabular-nums text-xs font-bold shrink-0 ${late ? 'text-chicken-red' : 'text-chicken-brown'}`}>
+                      {booking.timeSlot}
                     </span>
-                  )}
-                  {late && (
-                    <span className="text-[10px] font-bold text-white bg-chicken-red px-1.5 py-0.5 rounded-full shrink-0">
-                      遲到
+                    <span data-testid="arrival-name" className="text-sm font-bold text-chicken-brown truncate max-w-[7rem] shrink-0">{booking.name}</span>
+                    <NoteMark booking={booking} />
+                    {late && <span className="text-[10px] font-bold text-white bg-chicken-red px-1.5 py-0.5 rounded-full shrink-0">遲到</span>}
+                  </span>
+                  <span className={LINE}>
+                    {phoneFull(booking.phone) && <span data-testid="phone-full" className="text-xs font-bold text-chicken-brown/70 tabular-nums whitespace-nowrap shrink-0 landscape:-ml-1">{phoneFull(booking.phone)}</span>}
+                    <span
+                      className={`text-[11px] font-bold whitespace-nowrap ${crossFloor ? 'text-chicken-brown/70' : 'text-chicken-brown/50'}`}
+                      title={crossFloor ? `此桌在 ${table.floor}，點選會自動切換樓層` : undefined}
+                    >
+                      {crossFloor ? `${table.floor} ${label}` : label}
                     </span>
-                  )}
+                    <span data-testid="arrival-guests" className="text-[11px] font-bold text-chicken-brown/50 tabular-nums whitespace-nowrap shrink-0">{booking.guests} 位</span>
+                    {preassigned && (
+                      <span className={`text-[10px] font-bold px-1.5 py-0.5 rounded-full shrink-0 ${
+                        taken ? 'bg-amber-100 text-amber-800' : 'bg-blue-100 text-blue-800'}`}
+                        title={taken ? `${label} 此刻有別組：按「到了 · 換桌」選一張空桌，確認即入座` : '預配：桌子沒鎖，按到了直接入座'}>
+                        {taken ? '預配·桌被佔' : '預配'}
+                      </span>
+                    )}
+                  </span>
                 </span>
                 <button
                   type="button"

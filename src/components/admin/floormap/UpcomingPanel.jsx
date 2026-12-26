@@ -8,7 +8,7 @@ import { useAuth } from '../../../contexts/AuthContext'
 import { useToast, useConfirm } from '../../ui/Toast'
 import { todayStr } from '../../../utils/timeSlots'
 import { overdueMinOf, fmtOverdueMin } from '../../../utils/bookingPulse'
-import { buildTodayTimeline, matchesTimelineQuery } from '../../../utils/todayTimeline'
+import { buildTodayTimeline, matchesTimelineQuery, matchesBookingQuery } from '../../../utils/todayTimeline'
 import { buildGroupHolds, todayActiveGroups } from '../../../utils/groupLive'
 import { seatAfterArriveConfirm, toastSeatedWithUndo, arriveActionFor } from '../../../utils/arriveSeat'
 import { seatedText, seatedTablesOf } from '../../../utils/seatFeedback'
@@ -16,7 +16,7 @@ import { assignmentKind } from '../../../utils/tableStatus'
 import { bookingTableNumbers } from '../../../utils/bookingTables'
 import { getNoshowCount } from '../../../services/bookingService'
 import Icon from '../../ui/Icon'
-import { MOVE_COMBO_REASON } from '../../booking/useBookingActions'
+import { MOVE_COMBO_REASON, useBookingActions } from '../../booking/useBookingActions'
 import { formatPhone } from '../../../utils/phoneFormat'
 import { splitSuffix } from '../../../utils/partySplit'
 import { cancelWithUndo } from '../../../utils/bookingActions'
@@ -25,7 +25,7 @@ import BookingNote from '../../booking/BookingNote'
 import GroupBatchRow from '../ops/GroupBatchRow'
 import GroupTodayCard from '../ops/GroupTodayCard'
 import GroupSheet from '../group/GroupSheet'
-import { ArrowLeftRight, Phone, X } from 'lucide-react'
+import { ArrowLeftRight, X } from 'lucide-react'
 import { SEAT_PRIMARY, SEAT_SECONDARY } from '../ops/seatButtons'
 
 
@@ -104,8 +104,8 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
             <span className="text-sm font-bold truncate min-w-0">{b.name}</span>
           </div>
           {/* 完整電話（取代過去的「…506」末碼）：店員要能照著撥；無電話不顯示。
-              刻意是純文字、不是 tel: 連結——撥號走「⋯ 更多 → 撥打電話」，避免兩個撥號熱區相鄰，
-              尖峰時點卡片常誤撥。電話不截斷，人數那段在窄欄時可截斷。 */}
+              刻意是純文字、不是 tel: 連結——店裡的電話沒接到平板、按了沒用（2026-12-26 Barry：撥號鈕拿掉），
+              尖峰時也不會誤撥。電話不截斷，人數那段在窄欄時可截斷。 */}
           <div className="flex items-baseline gap-2 mt-0.5 min-w-0">
             {formatPhone(b.phone) && <span data-testid="phone-full" className="text-sm tabular-nums whitespace-nowrap flex-shrink-0 font-bold text-chicken-brown">{formatPhone(b.phone)}</span>}
             <span className="text-xs text-chicken-brown/60 truncate">{b.guests} 位{splitSuffix(b)}</span>
@@ -156,7 +156,7 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
             第一層只留「聯絡＋主動作（客人到了／到了·選桌入座／指派）＋更多＋詳情」。
             「已完成」改名「補登：來過、已吃完」收進更多——它是事後補登（客人沒按入座就吃完走了），
             不是「到了」，放第一層會被當成同義鈕誤按。No-show 的「先聯絡」提醒已在確認框裡，選單不再重複。 */}
-        {/* 第一排第二顆＝「改桌」（2026-10-17：撥號還沒接、到店最常做的是換桌）。聯絡改收進更多。 */}
+        {/* 第一排第二顆＝「改桌」（2026-10-17：撥號還沒接、到店最常做的是換桌）。撥號鈕已拿掉（2026-12-26）。 */}
         {canMove && <button type="button" aria-disabled={isCombo ? 'true' : undefined} onClick={() => isCombo ? onMoveBlocked?.() : onMoveTable(b)} title={isCombo ? MOVE_COMBO_REASON : `重新選擇桌位（目前${preassigned ? '預配' : ''} ${tableLabel}）`}
           className={`${SEAT_SECONDARY} !px-3 text-xs ${isCombo ? '!text-chicken-brown/40' : ''}`}><ArrowLeftRight size={14} strokeWidth={2.4} aria-hidden="true" className="shrink-0" />改桌</button>}
         {hasMenu ? <details data-popover>
@@ -168,7 +168,6 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
             <button onClick={e => { e.currentTarget.closest('details').open = false; (onOpenDetail || onClickBooking)?.(b) }} className="min-h-[44px] px-3 text-left text-xs font-bold">查看詳情</button>
             {showArriveSeat && quick && <button onClick={e => { e.currentTarget.closest('details').open = false; onAssignTable?.(b) }} className="min-h-[44px] px-3 text-left text-xs font-bold">到地圖選別桌指派</button>}
             {canEdit && <button onClick={e => { e.currentTarget.closest('details').open = false; onEdit(b) }} className="min-h-[44px] px-3 text-left text-xs font-bold">改人數／時段／備註</button>}
-            {b.phone && <a href={`tel:${b.phone.replace(/[^+\d]/g, '')}`} aria-label={`聯絡 ${b.name} ${b.phone}`} className="min-h-[44px] px-3 flex items-center gap-1 text-xs"><Phone size={14} strokeWidth={2.2} aria-hidden="true" />撥打電話</a>}
             {showComplete && <button onClick={e => { e.currentTarget.closest('details').open = false; onComplete?.(b) }} title="客人其實有來、也吃完了，只是當時沒按入座" className="min-h-[44px] px-3 text-left text-xs text-chicken-green font-bold">補登：來過、已吃完</button>}
             {showNoshow && <button onClick={e => { e.currentTarget.closest('details').open = false; onNoshow?.(b) }} className="min-h-[44px] px-3 text-left text-chicken-red text-xs border-t border-chicken-brown/10">沒來：標 No-show</button>}
             {canCancel && <button onClick={e => { e.currentTarget.closest('details').open = false; onCancel(b) }} className={`min-h-[44px] px-3 text-left text-chicken-red text-xs ${showNoshow ? '' : 'border-t border-chicken-brown/10'}`}>取消訂位</button>}
@@ -178,6 +177,23 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
           : <button type="button" onClick={() => (onOpenDetail || onClickBooking)?.(b)} className="min-h-[44px] px-2 text-xs text-chicken-brown/60">詳情 ›</button>}
       </div>
 
+    </div>
+  )
+}
+
+// 搜尋才會列出的「今天已取消」：取消後 8 秒復原提示消失，現場唯一找得回來的地方（2026-12-26 前台實走）。
+function CancelledRow({ b, onAssignTable }) {
+  const act = useBookingActions(b, { onAssign: onAssignTable })
+  return (
+    <div data-booking-id={b.id} className="p-2.5 rounded-lg border border-chicken-brown/15 bg-chicken-brown/5">
+      <div className="flex items-center gap-2 min-w-0">
+        <span className="shrink-0 text-xs font-bold text-chicken-brown/60 tabular-nums">{b.timeSlot}</span>
+        <span className="font-bold text-sm text-chicken-brown truncate">{b.name}</span>
+        {formatPhone(b.phone) && <span data-testid="phone-full" className="text-xs font-bold tabular-nums whitespace-nowrap shrink-0 text-chicken-brown">{formatPhone(b.phone)}</span>}
+        <span className="text-xs text-chicken-brown/60 whitespace-nowrap">{b.guests} 位</span>
+      </div>
+      <BookingNote booking={b} className="mt-1.5" />
+      {act.show.uncancel && <button type="button" onClick={act.uncancel} className={`${SEAT_SECONDARY} !px-3 text-xs mt-1.5`}>恢復訂位</button>}
     </div>
   )
 }
@@ -376,7 +392,10 @@ export default function UpcomingPanel({ onClickBooking, onOpenDetail = null, onA
   // 最近入座的排最前——剛帶進去的最可能要改桌／改人數。排序在 buildTodayTimeline。
   const seatedAll = timeline.seated
 
-  if (timeline.overdue.length + timeline.soon.length + timeline.later.length + seatedAll.length + timeline.done.length === 0) {
+  const cancelledAll = bookings.filter(b => b.date === today && b.status === 'cancelled')
+  const cancelled = searching ? cancelledAll.filter(b => matchesBookingQuery(b, query)) : []
+
+  if (cancelledAll.length + timeline.overdue.length + timeline.soon.length + timeline.later.length + seatedAll.length + timeline.done.length === 0) {
     return (
       <div className="text-center py-6 text-xs text-chicken-brown/40">
         今日已無待到訂位
@@ -403,7 +422,7 @@ export default function UpcomingPanel({ onClickBooking, onOpenDetail = null, onA
 
   const doneOpen = showDone || (searching && done.length > 0)
 
-  const matchCount = overdue.length + soon.length + later.length + seated.length + done.length
+  const matchCount = overdue.length + soon.length + later.length + seated.length + done.length + cancelled.length
   return (
     <div className="space-y-3">
       {editingBooking && <EditBookingModal booking={editingBooking} onClose={() => setEditingId(null)} />}
@@ -448,6 +467,12 @@ export default function UpcomingPanel({ onClickBooking, onOpenDetail = null, onA
       )}
       {searching && matchCount === 0 && (
         <div role="status" className="text-center py-6 text-xs text-chicken-brown/60">找不到符合「{query.trim()}」的今日訂位</div>
+      )}
+      {cancelled.length > 0 && (
+        <div data-section="cancelled" className="space-y-2">
+          <div className="text-[11px] font-bold text-chicken-brown/65">今天已取消（{cancelled.length} 組）</div>
+          {cancelled.map(b => <CancelledRow key={b.id} b={b} onAssignTable={onAssignTable} />)}
+        </div>
       )}
       {overdue.length > 0 && (
         <div data-section="overdue" className="space-y-2">

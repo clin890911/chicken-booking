@@ -4,7 +4,7 @@ import { useToast, useConfirm } from '../../ui/Toast'
 import { useBooking } from '../../../contexts/BookingContext'
 import { useAuth } from '../../../contexts/AuthContext'
 import TableCandidatePanel from './TableCandidatePanel'
-import { cancelWithUndo } from '../../../utils/bookingActions'
+import { cancelWithUndo, revertArrivalWithUndo } from '../../../utils/bookingActions'
 import { toastCheckoutWithUndo, toastFinalizeWithUndo, clearTablesWithUndo, undoLabel } from '../../../utils/tableUndo'
 import { seatedText, seatedTablesOf, toastSeatUndo } from '../../../utils/seatFeedback'
 import { seatedMinutes, seatedElapsedLabel } from '../../../utils/diningStage'
@@ -26,7 +26,7 @@ import { X } from 'lucide-react'
 import GlyphText from '../../ui/GlyphText'
 import RiskAck, { RISK_ACK_TEXT } from '../ops/RiskAck'
 import { SEAT_PRIMARY, SEAT_SECONDARY } from '../ops/seatButtons'
-import { isQuickFixMove } from '../../../services/seatingService'
+import { isQuickFixMove, canRevertArrival } from '../../../services/seatingService'
 
 // 點桌位後彈出的詳情 + 操作面板
 // 設計重點：操作不超過 2 下 tap，按鈕語意明確、避免誤觸
@@ -72,7 +72,7 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
   const confirmDialog = useConfirm()
   const {
     blockTable, unblockTable, walkInSeat, undoWalkInSeat, restoreOverriddenAssignment,
-    seatBooking, undoSeatBooking, checkoutBooking, undoCheckoutBooking, finalizeBooking, clearTable, undoClearTable, cancelBooking, undoCancelBooking,
+    seatBooking, undoSeatBooking, revertArrival, undoRevertArrival, checkoutBooking, undoCheckoutBooking, finalizeBooking, clearTable, undoClearTable, cancelBooking, undoCancelBooking,
     setTableOutage, clearTableOutage, releaseOverriddenAssignment,
     settings, groupReservations, bookings, tables,
   } = useBooking()
@@ -252,6 +252,11 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
       name: releasedBooking.name, undoCheckoutBooking, toast,
     })
     onClose?.()
+  }
+
+  // 按錯「到了」（8 秒復原已過）：改回待到，桌保留給這組；離席／釋出都不對——客人根本還沒來。
+  const handleRevertArrival = () => {
+    if (revertArrivalWithUndo(booking, { revertArrival, undoRevertArrival, toast })) onClose?.()
   }
 
   const handleClear = () => {
@@ -604,7 +609,10 @@ export default function TableDrawer({ table: storedTable, booking, preassign, gr
                   {quick ? '剛入座未滿 5 分鐘：換桌後原桌直接回空桌' : '入座已滿 5 分鐘：換桌後原桌改為待清'}
                 </p>
                 {/* 用餐中加人／補過敏備註：原地改（只開放人數＋備註，桌位不動）；取代原本空殼的「訂單明細」 */}
-                <button onClick={() => setEditingBooking(true)} className={`${SEAT_SECONDARY} w-full text-sm`}>改人數／備註</button>
+                <div className={canRevertArrival(booking) ? 'grid grid-cols-2 gap-2' : ''}>
+                  <button onClick={() => setEditingBooking(true)} className={`${SEAT_SECONDARY} w-full text-sm`}>改人數／備註</button>
+                  {canRevertArrival(booking) && <button onClick={handleRevertArrival} title="按錯「到了」：改回待到，桌位保留給這組" className={`${SEAT_SECONDARY} w-full text-sm`}>其實還沒到</button>}
+                </div>
                 {/* 次要：直接釋出（已清桌完成），降權重、較小較淡；不問確認，toast 帶「復原釋出」 */}
                 <button
                   onClick={handleFinalize}

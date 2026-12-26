@@ -42,7 +42,6 @@ describe('BookingCard：改桌入口與桌號徽章', () => {
     root = createRoot(container)
     act(() => { root.render(<BookingCard booking={booking} onAssign={onAssign} onMove={move} />) })
   }
-  const openMore = () => act(() => { container.querySelector('summary')?.click() })
   const btn = (text) => [...container.querySelectorAll('button')].find(b => b.textContent.includes(text))
 
   beforeEach(() => { vi.clearAllMocks() })
@@ -55,24 +54,23 @@ describe('BookingCard：改桌入口與桌號徽章', () => {
     const b = mkBooking()
     render(b)
     expect(btn('客人到了')).toBeTruthy()
-    openMore()
-    expect(container.querySelector('details').open).toBe(true)
+    expect(container.querySelector('details')).toBeNull() // 改桌直接在第一層（2026-12-26），沒有「更多」
     act(() => { btn('改桌').click() })
     expect(onMove).toHaveBeenCalledWith(b)
   })
 
-  it.each([[], ['106']])('今日已入座單桌/併桌%s，更多改桌入口可用且只傳原訂位', extraTableIds => {
+  it.each([[], ['106']])('今日已入座單桌/併桌%s，改桌入口可用且只傳原訂位', extraTableIds => {
     const b=mkBooking({status:'arrived',extraTableIds,actualArrivalTime:'2026-10-04T03:15:00.000Z'})
-    render(b);openMore()
+    render(b)
     const move=btn('改桌');expect(move).toBeTruthy();expect(move.getAttribute('aria-disabled')).not.toBe('true')
     act(()=>move.click());expect(onMove).toHaveBeenCalledWith(b)
     expect(ctx.seatBooking).not.toHaveBeenCalled();expect(ctx.setStatus).not.toHaveBeenCalled()
   })
   it.each(['cancelled','completed','noshow'])('%s不提供改桌入口', status => {
-    render(mkBooking({status}));openMore();expect(btn('改桌')).toBeUndefined()
+    render(mkBooking({status}));expect(btn('改桌')).toBeUndefined()
   })
   it('已入座未來日仍不允許改桌',()=>{
-    render(mkBooking({status:'arrived',date:'2099-12-31'}));openMore();expect(btn('改桌')).toBeUndefined()
+    render(mkBooking({status:'arrived',date:'2099-12-31'}));expect(btn('改桌')).toBeUndefined()
   })
   it('U2：容器沒給 onMove／未來日／未指派 → 不出現改桌', () => {
     render(mkBooking(), { move: null })
@@ -88,7 +86,6 @@ describe('BookingCard：改桌入口與桌號徽章', () => {
   it('U2：未到併桌訂位可交給 onMove 整組重選，保留原訂位', () => {
     const booking = mkBooking({ extraTableIds: ['106'] })
     render(booking)
-    openMore()
     const b = btn('改桌')
     expect(b.getAttribute('aria-disabled')).not.toBe('true')
     act(() => { b.click() })
@@ -107,17 +104,35 @@ describe('BookingCard：改桌入口與桌號徽章', () => {
     expect(onMove).toHaveBeenCalledWith(b)
   })
 
-  it('D8：電話可直接聯絡，高風險操作預設收起，Escape 返回更多入口', () => {
+  it('2026-12-26：按鈕全部攤開（沒有「更多」）、沒有「聯絡」；電話號碼仍完整寫在卡上；全部 ≥44px', () => {
     render(mkBooking())
-    expect(container.querySelector('a[href="tel:0933111222"]')).toBeTruthy()
-    const details = container.querySelector('details')
-    expect(details.open).toBe(false)
-    expect(btn('標 No-show').closest('details')).toBe(details)
-    expect(btn('取消訂位').closest('details')).toBe(details)
-    openMore()
-    act(() => btn('標 No-show').dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true })))
-    expect(details.open).toBe(false)
-    expect(document.activeElement).toBe(details.querySelector('summary'))
+    expect(container.querySelector('details')).toBeNull()
+    expect(container.querySelector('a[href^="tel:"]')).toBeNull()
+    expect(container.querySelector('[data-testid="phone-full"]').textContent).toBe('0933-111-222')
+    const bar = container.querySelector('[data-testid="booking-actions"]')
+    expect([...bar.querySelectorAll('button')].map(b => b.textContent)).toEqual(['客人到了', '改桌', '編輯', '標 No-show', '取消訂位'])
+    bar.querySelectorAll('button').forEach(b => expect(b.className).toContain('min-h-[44px]'))
+    // 危險的兩顆靠右、和一般動作分開
+    expect(btn('取消訂位').parentElement.className).toContain('ml-auto')
+  })
+
+  it('用餐中：離席、改人數、其實還沒到、直接釋出都在第一層；直接帶位（沒報到過）沒有「其實還沒到」', () => {
+    render(mkBooking({ status: 'arrived', actualArrivalTime: '2026-10-04T03:15:00.000Z' }))
+    for (const t of ['客人已離席', '改人數／備註', '其實還沒到', '直接釋出']) expect(btn(t), t).toBeTruthy()
+    act(() => root.unmount()); container.remove()
+    render(mkBooking({ status: 'arrived' }))
+    expect(btn('其實還沒到')).toBeUndefined()
+  })
+
+  it('已取消：有「恢復訂位」；過去日期與候位復原自動取消的沒有', () => {
+    render(mkBooking({ status: 'cancelled', assignedTableId: null }))
+    expect(btn('恢復訂位')).toBeTruthy()
+    act(() => root.unmount()); container.remove()
+    render(mkBooking({ status: 'cancelled', date: '2020-01-01' }))
+    expect(btn('恢復訂位')).toBeUndefined()
+    act(() => root.unmount()); container.remove()
+    render(mkBooking({ status: 'cancelled', createdBy: 'waitlist' }))
+    expect(btn('恢復訂位')).toBeUndefined()
   })
 
   it('U3：現場指派鎖桌（held）→ 綠色「桌 105」', () => {

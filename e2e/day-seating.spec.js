@@ -224,7 +224,7 @@ test('規劃頁：排位控制列上就有「當日總覽」分頁，一下回�
   await expect(page.getByTestId('day-seating')).toHaveCount(0)
 })
 
-test('訂位頁當日排位：選中訂位就有訂位卡的動作——聯絡、編輯、更多（含取消訂位：保留確認框＋復原）', async ({ page }) => {
+test('訂位頁當日排位：選中訂位就有訂位卡的動作全部攤開——編輯、顧客紀錄、取消訂位（保留確認框＋復原）', async ({ page }) => {
   await loginWithDemo(page)
   await page.locator('aside').getByRole('button', { name: '訂位' }).click()
   await page.getByRole('button', { name: /日曆/ }).click()
@@ -233,7 +233,7 @@ test('訂位頁當日排位：選中訂位就有訂位卡的動作——聯絡�
 
   await row(page, '王小姐').click()
   const detail = page.getByTestId('day-seating-detail')
-  await expect(detail.getByRole('link', { name: /聯絡 王小姐/ })).toHaveAttribute('href', 'tel:0912000101')
+  await expect(detail.getByRole('link', { name: /聯絡/ })).toHaveCount(0) // 2026-12-26 拿掉
   await expect(detail.getByRole('button', { name: '改桌' })).toBeVisible()
   await expect(detail.getByRole('button', { name: '交班事項' })).toHaveCount(0)
   await shot(page, '09-bookings-actions')
@@ -244,12 +244,12 @@ test('訂位頁當日排位：選中訂位就有訂位卡的動作——聯絡�
   await page.getByRole('button', { name: '取消', exact: true }).click()
   await expect(page.getByText(/編輯訂位 · #DEMO-/)).toHaveCount(0)
 
-  // 更多：訂位詳情（未來日沒有 No-show）
-  await detail.getByLabel('王小姐 更多操作').click()
-  await expect(detail.getByRole('button', { name: '訂位詳情（顧客紀錄）' })).toBeVisible()
+  // 沒有「更多」選單；未來日沒有 No-show
+  await expect(detail.locator('summary')).toHaveCount(0)
+  await expect(detail.getByRole('button', { name: '顧客紀錄' })).toBeVisible()
   await expect(detail.getByRole('button', { name: '標 No-show' })).toHaveCount(0)
 
-  // 取消訂位（在「更多」裡，同訂位卡）：確認框保留（LINE 通知收不回）→ 取消 → 清單不再列 → 復原
+  // 取消訂位：確認框保留（LINE 通知收不回）→ 取消 → 清單不再列 → 復原
   await detail.getByRole('button', { name: '取消訂位' }).click()
   await expect(page.getByText('取消 王小姐 11:00 的訂位？')).toBeVisible()
   await page.getByRole('button', { name: '取消訂位', exact: true }).last().click()

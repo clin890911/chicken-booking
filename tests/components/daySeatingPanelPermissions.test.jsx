@@ -74,11 +74,11 @@ describe('DaySeatingPanel × 角色', () => {
     expect(container.querySelector('[data-testid="seat-banner"]')).toBeNull()
     expect(container.querySelector('[data-testid="seat-hint"]')).toBeNull() // 唯讀：不引導去排位
 
-    // 選中未配桌那筆：沒有「配桌」，但有聯絡與「更多 → 訂位詳情」
+    // 選中未配桌那筆：沒有「配桌」，但有「顧客紀錄」（訂位詳情）；「聯絡」鈕已拿掉（2026-12-26）
     act(() => { rowOf('未配桌客').click() })
     expect(btn('配桌')).toBeUndefined()
-    expect(container.querySelector('a[href="tel:0911000111"]')).toBeTruthy()
-    expect(btn('訂位詳情（顧客紀錄）')).toBeTruthy()
+    expect(container.querySelector('a[href^="tel:"]')).toBeNull()
+    expect(btn('顧客紀錄')).toBeTruthy()
     expect(btn('編輯')).toBeUndefined()
     expect(btn('取消訂位')).toBeUndefined()
 
@@ -89,6 +89,18 @@ describe('DaySeatingPanel × 角色', () => {
     expect(container.querySelector('[data-testid="seat-banner"]')).toBeNull()
     expect(ctx.preassignBookingTable).not.toHaveBeenCalled()
     expect(ctx.clearBookingPreassign).not.toHaveBeenCalled()
+  })
+
+  it('點未配桌的客人：排位橫幅和編輯等按鈕同時出現（不必先按 ✕），沒有「更多」、不重複一顆「配桌」', () => {
+    currentRole = 'manager'
+    mount()
+    act(() => { rowOf('未配桌客').click() })
+    expect(container.querySelector('[data-testid="seat-banner"]')).toBeTruthy()
+    const detail = container.querySelector('[data-testid="day-seating-detail"]')
+    expect(detail.querySelector('details')).toBeNull()
+    const labels = [...detail.querySelectorAll('button')].map(b => b.textContent.trim())
+    for (const t of ['編輯', '顧客紀錄', '取消訂位']) expect(labels).toContain(t)
+    expect(labels).not.toContain('配桌')
   })
 
   it.each(['manager', 'floor', 'host'])('%s：不自動進排位、點客人才進；已配桌可改桌／取消配桌；訂位卡動作（編輯、取消訂位）都在', (role) => {

@@ -9,6 +9,7 @@ import SearchBookingsView from './SearchBookingsView'
 import SegmentedControl from '../ui/SegmentedControl'
 import PageTitle from '../layout/PageTitle'
 import { useAuth } from '../../contexts/AuthContext'
+import { loadDraft } from '../../utils/bookingDraft'
 
 const SUB_TABS = [
   { key: 'today', label: '今日', icon: 'today' },
@@ -24,11 +25,12 @@ const SUB_TABS = [
 // 所有新增入口（直接點「新增」、日曆選日、名冊帶預填）都是連續新增：存檔後留在新增畫面、
 // 保留日期＋時段，只清客人欄位——電話一通接一通，不必每存一筆就被帶回「今日」再點回來。
 // 日曆點日期 → 直接進「當日排位」（與規劃頁同一個 DaySeatingPanel）；「月曆」返回回到這裡的日曆（停在該日清單）。
-// 訂位卡的動作（聯絡／編輯／取消訂位／更多）在排位畫面選中訂位時都有（同一份 useBookingActions）。
+// 訂位卡的動作（編輯／取消訂位等）在排位畫面選中訂位時都有（同一份 useBookingActions）。
 export default function BookingsView({ onAssignTable, onMoveTable, onOpenGroup, onCreated, openAdd, onGoOps }) {
   // 新增訂位要 booking.create；唯讀角色（kitchen）沒有「新增」子分頁、日曆也不出現「＋ 新增訂位」，
   // 名冊預填（openAdd）更不會把他送進新增表單。fail-closed：useAuth() 無 Provider 時視為無權。
-  const canCreate = !!useAuth()?.can?.('booking.create')
+  const auth = useAuth()
+  const canCreate = !!auth?.can?.('booking.create')
   const [sub, setSubRaw] = useState(openAdd && canCreate ? 'add' : 'today')
   // 當日排位（日曆子分頁內）：null＝看日曆；有日期＝排位畫面。日曆元件保持掛載（隱藏），返回時月份／收合狀態都還在。
   const [seatDate, setSeatDate] = useState(null)
@@ -59,6 +61,11 @@ export default function BookingsView({ onAssignTable, onMoveTable, onOpenGroup, 
     setSub('add')
   }
 
+  // 有填到一半的訂位、人在別的子分頁 → 籤上標「未完」，知道要回哪裡接著填
+  const tabs = !canCreate ? SUB_TABS.filter(t => t.key !== 'add')
+    : sub !== 'add' && loadDraft(auth?.user?.email || 'staff') ? SUB_TABS.map(t => (t.key === 'add' ? { ...t, label: '新增・未完' } : t))
+    : SUB_TABS
+
   // 子分頁切換捲回頂端（今日清單捲到很下面再切「新增」，表單不該停在半路）
   const rootRef = useScrollToTopOn(seatDate ? `seat:${sub}` : sub)
 
@@ -73,7 +80,7 @@ export default function BookingsView({ onAssignTable, onMoveTable, onOpenGroup, 
       {/* 頁名與子分頁籤同一列（桌機不再有獨立標題列，見 layout/PageTitle） */}
       <div data-sticky-bar className="sticky top-0 z-20 py-1 bg-chicken-cream flex items-center gap-3 fillpage:flex-shrink-0">
       <PageTitle className="pl-1">訂位</PageTitle>
-      <SegmentedControl options={canCreate ? SUB_TABS : SUB_TABS.filter(t => t.key !== 'add')} value={sub} onChange={setSub} ariaLabel="訂位子分頁" />
+      <SegmentedControl options={tabs} value={sub} onChange={setSub} ariaLabel="訂位子分頁" />
       </div>
 
       {/* 子頁切換不用 AnimatePresence mode="wait"（v11 exit 回呼遺失 bug，詳見 BookingPage） */}

@@ -252,6 +252,57 @@ export function undoSeatBooking(snap = {}) {
   return { ok: true, tableNumbers: nums }
 }
 
+// === 用餐中 → 其實還沒到（8 秒復原過了才發現按錯「到了」）===
+// 與 undoSeatBooking 的差別：沒有入座前的快照可用，所以依「現在」重建——
+//   - 只動仍由本筆用餐中的桌；已改派／被別組或團體接手的桌不碰，也不留在訂位上（不留孤兒桌號）
+//   - 桌怎麼還：與指派桌位同一條規則（capacity.lockKindFor）——接近／已過時段＝保留給這組（reserved），
+//     離時段還早＝只預配、桌回空桌（不憑空鎖住一張現在還能帶位的桌）
+//   - 沒有「待到」過的（現場直接帶位、候位入座）不適用：前者沒有 actualArrivalTime、後者 createdBy＝waitlist
+// 回傳 undo 快照：這顆自己按錯時可倒回用餐中（undoRevertArrival），入座時間照舊。
+export function canRevertArrival(booking, today = todayStr()) {
+  return !!booking && booking.status === 'arrived' && booking.date === today && !!booking.actualArrivalTime
+    && booking.createdBy !== 'waitlist' && !booking.waitlistCommandId
+}
+export function revertArrival(bookingId, { now = new Date() } = {}) {
+  const booking = bookingService.getById(bookingId)
+  if (!booking) return { ok: false, error: '訂位不存在' }
+  if (!canRevertArrival(booking)) return { ok: false, error: '這筆訂位目前不能改回待到' }
+  const mine = bookingTableNumbers(booking)
+    .map(n => tableService.getByNumber(n))
+    .filter(t => t && t.status === 'dining' && heldBy(t, bookingId) && !t.currentRef)
+  const hold = lockKindFor({ date: booking.date, timeSlot: booking.timeSlot, now }) === 'hold'
+  const undo = {
+    bookingId,
+    prev: { actualArrivalTime: booking.actualArrivalTime, assignedTableId: booking.assignedTableId ?? null, extraTableIds: booking.extraTableIds || [] },
+    tables: mine.map(t => ({ number: String(t.number), seatedAt: t.seatedAt || null })),
+  }
+  const nums = undo.tables.map(t => t.number)
+  bookingService.setStatus(bookingId, 'confirmed')   // 會清掉 actualArrivalTime
+  bookingService.assignTables(bookingId, nums)
+  nums.forEach(n => (hold ? tableService.reserveTable(n, bookingId) : tableService.clearTable(n)))
+  return { ok: true, tableNumbers: nums, held: hold, undo }
+}
+// revertArrival 的反向：訂位仍待到、桌仍是剛放回去的樣子（本筆保留，或無人的空桌）才倒回；
+// 任一張被別組用了 → 整組不動、安全失敗。
+export function undoRevertArrival({ bookingId, prev, tables = [] } = {}) {
+  const booking = bookingId != null ? bookingService.getById(bookingId) : null
+  if (!booking) return { ok: false, error: '訂位不存在' }
+  const nums = tables.map(t => t.number)
+  const current = bookingTableNumbers(booking)
+  if (booking.status !== 'confirmed' || current.length !== nums.length || current.some(n => !nums.includes(n))) {
+    return { ok: false, error: '這筆訂位的狀態已被更動，未復原' }
+  }
+  const taken = nums.filter(n => {
+    const t = tableService.getByNumber(n)
+    if (!t || t.currentRef) return true
+    return !((t.status === 'reserved' && heldBy(t, bookingId)) || (t.status === 'vacant' && t.currentBookingId == null))
+  })
+  if (taken.length) return { ok: false, code: 'table-occupied', error: `${taken.join('、')} 已被別組使用，未復原` }
+  bookingService.update(bookingId, { status: 'arrived', ...prev })
+  tables.forEach(s => tableService.setStatus(s.number, 'dining', { currentBookingId: bookingId, currentRef: null, seatedAt: s.seatedAt || prev?.actualArrivalTime || new Date().toISOString() }))
+  return { ok: true, tableNumbers: nums }
+}
+
 // === 報到列「到了」入座「預配」訂位後的 5 秒復原 ===
 // 預配入座前桌是空桌（或別組剛離開後的空桌）→ 復原要把桌倒回空桌、訂位回待到，且保留預配
 // （assignedTableId／extraTableIds 不動：客人其實還沒到，預配要留著）。不能沿用鎖桌那條把桌寫回
@@ -546,6 +597,22 @@ export function undoCancelBooking(bookingId, { tableNumbers = [], preassignedTab
   const order = Array.isArray(originalTables) ? originalTables.map(String) : [...keep]
   bookingService.assignTables(bookingId, order.filter(n => keep.has(n)))
   return { ok: true, restored, failed, status: restoreStatus }
+}
+
+// === 恢復已取消的訂位（取消的 8 秒復原過了才發現）===
+// 只把訂位改回待到、一律未配桌：原本的桌號在取消時已清掉，桌可能早就給了別組，不猜也不搶，由店員重新指派。
+// 「入座復原」自動取消的（候位、現場帶位）不是客人的訂位，不可恢復。
+export function canRestoreCancelled(booking, today = todayStr()) {
+  return !!booking && booking.status === 'cancelled' && !!booking.date && booking.date >= today
+    && booking.createdBy !== 'waitlist' && booking.autoFlag !== 'walkin-undo'
+}
+export function restoreCancelledBooking(bookingId) {
+  const booking = bookingService.getById(bookingId)
+  if (!booking) return { ok: false, error: '訂位不存在' }
+  if (!canRestoreCancelled(booking)) return { ok: false, error: '這筆訂位目前不能恢復' }
+  bookingService.setStatus(bookingId, 'confirmed')
+  bookingService.assignTables(bookingId, [])
+  return { ok: true }
 }
 
 // === 候位 → 入座（拖到空桌）===

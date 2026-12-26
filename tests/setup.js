@@ -5,6 +5,7 @@
 import { afterEach, beforeEach } from 'vitest'
 import { webcrypto } from 'node:crypto'
 import { __resetLocalStoreForTests } from '../src/services/localStore'
+import { __resetBookingDraftForTests } from '../src/utils/bookingDraft'
 
 class LocalStorageMock {
   constructor() { this.store = new Map() }
@@ -30,5 +31,7 @@ if (typeof window !== 'undefined' && (!window.crypto || typeof window.crypto.get
 }
 
 // localStore 的本分頁記憶體 overlay（配額滿降級用）也要跟著清，否則會跨測試殘留。
-beforeEach(() => { localStorageMock.clear(); __resetLocalStoreForTests() })
-afterEach(() => { localStorageMock.clear(); __resetLocalStoreForTests() })
+// 新增訂位的草稿（sessionStorage＋記憶體）同理。
+const resetAll = () => { localStorageMock.clear(); __resetLocalStoreForTests(); __resetBookingDraftForTests() }
+beforeEach(resetAll)
+afterEach(resetAll)
