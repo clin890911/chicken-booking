@@ -15,13 +15,13 @@ async function login(page) {
   await page.addInitScript(() => {
     localStorage.setItem('chicken_bookings_v1', '[]')
     const vv = new EventTarget()
-    let keyboard = 0
+    let keyboard = 0, top = 0
     Object.defineProperties(vv, {
       height: { get: () => window.innerHeight - keyboard }, width: { get: () => window.innerWidth },
-      offsetTop: { get: () => 0 }, offsetLeft: { get: () => 0 }, scale: { get: () => 1 },
+      offsetTop: { get: () => top }, offsetLeft: { get: () => 0 }, scale: { get: () => 1 },
     })
     Object.defineProperty(window, 'visualViewport', { value: vv, configurable: true })
-    window.__keyboard = (px) => { keyboard = px; vv.dispatchEvent(new Event('resize')) }
+    window.__keyboard = (px, offsetTop = 0) => { keyboard = px; top = offsetTop; vv.dispatchEvent(new Event('resize')); vv.dispatchEvent(new Event('scroll')) }
   })
   await page.goto('/login')
   await page.getByPlaceholder('your@email.com').fill('berrylin0911@gmail.com')
@@ -145,6 +145,44 @@ for (const phone of [{ name: '小手機', width: 375, height: 553, keyboard: 260
       // 收鍵盤 → 回到底部
       await page.evaluate(() => window.__keyboard(0))
       await expect.poll(() => bottomOf(confirm)).toBeGreaterThan(phone.height - 160)
+    })
+
+    test('今天的訂位：填完姓名確認鈕變兩行，也不可蓋住正在打字的欄位', async ({ page }) => {
+      await page.clock.setFixedTime(new Date(2026, 11, 28, 12, 10)) // 固定中午：今天才有可自動帶入的時段
+      await login(page)
+      await page.goto('/admin?tab=bookings')
+      await page.getByRole('button', { name: '新增', exact: true }).click()
+      await page.getByText('雲端同步未啟用').locator('..').evaluate(e => e.remove())
+      await page.getByPlaceholder('0912345678').fill('0933111222')
+      const name = page.getByPlaceholder('王小姐')
+      await name.focus()
+      await page.evaluate((k) => window.__keyboard(k), phone.keyboard)
+      await name.pressSequentially('測試客')
+      const confirm = page.getByRole('button', { name: /確認新增 · .*先不指派/ })
+      await expect.poll(async () => bottomOf(name)).toBeLessThanOrEqual((await page.locator('[data-add-confirm-bar]').boundingBox()).y)
+      expect(await bottomOf(confirm)).toBeLessThanOrEqual(phone.height - phone.keyboard)
+    })
+
+    test('鍵盤開著：手指捲走不被搶回；Safari 往上推畫面時確認鈕仍不被蓋', async ({ page }) => {
+      await login(page)
+      await page.goto('/admin?tab=bookings')
+      await page.getByRole('button', { name: '新增', exact: true }).click()
+      await page.getByText('雲端同步未啟用').locator('..').evaluate(e => e.remove())
+      await page.getByPlaceholder('王小姐').focus()
+      await page.evaluate((k) => window.__keyboard(k), phone.keyboard)
+      const confirm = page.getByRole('button', { name: /確認新增/ })
+      await expect.poll(() => bottomOf(confirm)).toBeLessThanOrEqual(phone.height - phone.keyboard)
+      const content = page.getByTestId('admin-content')
+      await page.waitForTimeout(100)
+      await content.evaluate(e => { e.scrollTop = 600 })
+      for (let top = 0; top <= phone.keyboard; top += 20) {
+        await page.evaluate(([k, t]) => window.__keyboard(k, t), [phone.keyboard, top])
+        await page.waitForTimeout(40)
+        expect(await bottomOf(confirm), `offsetTop ${top}`).toBeLessThanOrEqual(phone.height - phone.keyboard + top)
+      }
+      await page.evaluate((k) => window.__keyboard(k + 10, 40), phone.keyboard)
+      await page.waitForTimeout(60)
+      expect(await content.evaluate(e => e.scrollTop)).toBe(600)
     })
   })
 }
