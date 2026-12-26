@@ -246,7 +246,7 @@ export function ConfirmProvider({ children }) {
                   {state.options.danger && <Icon name="warning" size={18} className="inline-block align-[-3px] mr-1" />}{state.options.title}
                 </h3>
               )}
-              <p className="text-sm text-chicken-brown leading-relaxed">{state.message}</p>
+              <p className="text-sm text-chicken-brown leading-relaxed whitespace-pre-line">{state.message}</p>
               <div className="flex gap-2 mt-5 justify-end">
                 <button onClick={() => handle(false)} className="btn-secondary px-5 py-2 text-sm">
                   {state.options.cancelLabel || '取消'}

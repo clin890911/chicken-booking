@@ -187,9 +187,9 @@ describe('QuickReservePanel', () => {
     expect(mainBtn().textContent).toBe('還差：姓名')
     click(byLabel('王'))
     expect(mainBtn().disabled).toBe(false)
-    expect(mainBtn().textContent).toBe('確認新增 · 14:00 · 2 位 · 先不指派')   // 沒點桌＝不預選
+    expect(mainBtn().textContent).toBe('確認新增 · 14:00 · 2 位 · 先不指派 · 沒留電話')   // 沒點桌＝不預選
     click(byText('用建議桌 105'))
-    expect(mainBtn().textContent).toBe('確認新增 · 14:00 · 2 位 · 預配 105')
+    expect(mainBtn().textContent).toBe('確認新增 · 14:00 · 2 位 · 預配 105 · 沒留電話')
     click(byLabel('來源：電話'))
     expect(mainBtn().disabled).toBe(true)
     expect(mainBtn().textContent).toBe('還差：電話')
@@ -208,7 +208,7 @@ describe('QuickReservePanel', () => {
     expect(byText('先不指派').className).toContain('min-h-[44px]')
     click(byText('先不指派'))
     expect(onPick).toHaveBeenCalledWith('none')
-    expect(mainBtn().textContent).toBe('確認新增 · 14:00 · 3 位 · 先不指派')
+    expect(mainBtn().textContent).toBe('確認新增 · 14:00 · 3 位 · 先不指派 · 沒留電話')
     click(mainBtn())
     expect(onSave).toHaveBeenCalledWith({
       name: '王小姐', phone: '', source: 'walkin', guests: 3, children: 0, timeSlot: '14:00',
@@ -258,7 +258,7 @@ describe('QuickReservePanel', () => {
     render({ needsCombo: true })
     expect(container.textContent).toContain('店裡沒有單桌坐得下 2 位')
     click(byLabel('陳')); click(byLabel('來源：現場'))
-    expect(mainBtn().textContent).toBe('確認新增 · 14:00 · 2 位 · 大組待併桌')
+    expect(mainBtn().textContent).toBe('確認新增 · 14:00 · 2 位 · 大組待併桌 · 沒留電話')
   })
 
   it('返回：沒填姓名／電話 → 直接返回；有填 → 先確認「放棄這筆新增？」，按繼續填不返回、按放棄才返回', async () => {

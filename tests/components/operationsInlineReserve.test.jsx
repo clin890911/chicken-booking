@@ -179,7 +179,7 @@ describe('OperationsView × 內嵌新增今日訂位', () => {
     click(byLabel('王'))
     click(byLabel('來源：現場'))
     const confirmBtn = byStart('確認新增')
-    expect(confirmBtn.textContent).toBe('確認新增 · 15:00 · 2 位 · 預配 107')
+    expect(confirmBtn.textContent).toBe('確認新增 · 15:00 · 2 位 · 預配 107 · 沒留電話')
     click(confirmBtn)
 
     expect(ctx.addBooking).toHaveBeenCalledWith(expect.objectContaining({

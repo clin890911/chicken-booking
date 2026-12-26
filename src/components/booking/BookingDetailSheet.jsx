@@ -129,11 +129,11 @@ function SheetBody({ booking, onClose, onAssign, onFocusTable, onMove }) {
       </div>
 
       {/* 警示列（有才顯示）：no-show / 黑名單 / 取消原因 / LINE 送達 / 客人自行修改 */}
-      {(act.noshowCount > 0 || customer?.blacklisted || booking.cancellationReason?.reason || lineBlocked || booking.lastGuestEditAt) && (
+      {(act.noshowCount > 0 || customer?.blacklisted || (booking.status === 'cancelled' && booking.cancellationReason?.reason) || lineBlocked || booking.lastGuestEditAt) && (
         <div className="flex flex-wrap gap-1.5 text-[11px] font-bold">
           {act.noshowCount > 0 && <span className="rounded-full bg-chicken-red text-white px-2 py-0.5">no-show ×{act.noshowCount}</span>}
           {customer?.blacklisted && <span className="rounded-full bg-chicken-red text-white px-2 py-0.5">黑名單{customer.blacklistReason ? `：${customer.blacklistReason}` : ''}</span>}
-          {booking.cancellationReason?.reason && <span className="rounded-full bg-chicken-red/10 text-chicken-red px-2 py-0.5">取消原因：{booking.cancellationReason.reason}</span>}
+          {booking.status === 'cancelled' && booking.cancellationReason?.reason && <span className="rounded-full bg-chicken-red/10 text-chicken-red px-2 py-0.5">取消原因：{booking.cancellationReason.reason}</span>}
           {lineBlocked && <span className="rounded-full bg-chicken-red/10 text-chicken-red px-2 py-0.5">LINE 無法送達</span>}
           {booking.lastGuestEditAt && <span className="rounded-full bg-[#06C755]/10 text-[#06A848] px-2 py-0.5">客人自行修改 {fmtDateTime(booking.lastGuestEditAt)}</span>}
         </div>
@@ -270,6 +270,12 @@ function SheetBody({ booking, onClose, onAssign, onFocusTable, onMove }) {
         )}
         {act.show.restore && (
           <ActionButton tone="neutral" className="col-span-2" onClick={then(async () => { act.restore(); return true })}><GlyphText size={16}>↩ 恢復為待到</GlyphText></ActionButton>
+        )}
+        {act.show.unarrive && (
+          <ActionButton tone="neutral" onClick={then(act.unarrive)}>其實還沒到</ActionButton>
+        )}
+        {act.show.uncancel && (
+          <ActionButton tone="primary" className="col-span-2" onClick={then(act.uncancel)}>恢復訂位</ActionButton>
         )}
         {act.show.noshow && (
           <ActionButton tone="danger" onClick={then(act.noshow)}>標 No-show</ActionButton>

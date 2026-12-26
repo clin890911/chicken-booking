@@ -7,7 +7,8 @@ import { getNoshowCount, revokeNoshow } from '../../services/bookingService'
 import { bookingDayKind, todayStr } from '../../utils/timeSlots'
 import { diffMin, stageOf } from '../../utils/diningStage'
 import { formatBookingTables } from '../../utils/bookingTables'
-import { markNoshow, restoreFromNoshow, cancelWithUndo } from '../../utils/bookingActions'
+import { markNoshow, restoreFromNoshow, cancelWithUndo, revertArrivalWithUndo, restoreCancelledNotes, restoreCancelled } from '../../utils/bookingActions'
+import { canRevertArrival, canRestoreCancelled } from '../../services/seatingService'
 import { toastCheckoutWithUndo, toastFinalizeWithUndo } from '../../utils/tableUndo'
 import { toastSeatedWithUndo, seatAfterArriveConfirm } from '../../utils/arriveSeat'
 import { seatedText, seatedTablesOf } from '../../utils/seatFeedback'
@@ -36,6 +37,7 @@ export function useBookingActions(booking, { onAssign, onMove } = {}) {
   const {
     tables, bookings, groupReservations, settings, seatBooking, undoSeatBooking, checkoutBooking, undoCheckoutBooking, finalizeBooking, cancelBooking, undoCancelBooking,
     setStatus, markBookingNoshow, undoMarkBookingNoshow, releaseCheckedOutTables, findReserveCandidates, clearBookingPreassign,
+    revertArrival, undoRevertArrival, restoreCancelledBooking,
   } = useBooking()
   const toast = useToast()
   const confirm = useConfirm()
@@ -90,6 +92,9 @@ export function useBookingActions(booking, { onAssign, onMove } = {}) {
     noshow: perms.seat && isOpen && dayKind !== 'future',   // markNoshow 會釋出本筆鎖住的桌 → bookings＋tables
     cancel: perms.seat && isOpen,
     restore: perms.booking && status === 'noshow',
+    // 按錯「到了」／「取消訂位」、8 秒復原提示已消失時的出口（2026-12-26 前台實走）
+    unarrive: perms.seat && canRevertArrival(booking),
+    uncancel: perms.booking && canRestoreCancelled(booking),
     // 預配（未來日）解除：預配只記在 booking 上、不動桌況，解除不會留下孤兒桌；
     // 今天的「已指派」可能已鎖桌（reserved），解除要走現場抽屜，這裡不提供。
     unpreassign: perms.booking && isOpen && !!booking.assignedTableId && dayKind === 'future',
@@ -157,7 +162,7 @@ export function useBookingActions(booking, { onAssign, onMove } = {}) {
 
   // 確認對話框留在這裡（非同步、綁 hook）；確認後的邏輯見 utils/bookingActions.markNoshow。
   const noshow = useCallback(async () => {
-    const ok = await confirm(`標記 ${booking.name} 為 No-show？`,
+    const ok = await confirm(`標記 ${booking.name} 為 No-show？\n請先聯絡過客人再標記，會累計爽約次數。`,
       { title: 'No-show', confirmLabel: '標記', danger: true })
     if (!ok) return false
     markNoshow(booking, { markBookingNoshow, undoMarkBookingNoshow, getNoshowCount, toast })
@@ -167,6 +172,18 @@ export function useBookingActions(booking, { onAssign, onMove } = {}) {
   const restore = useCallback(() => {
     restoreFromNoshow(booking, { setStatus, revokeNoshow, toast })
   }, [booking, setStatus, toast])
+
+  const unarrive = useCallback(
+    () => revertArrivalWithUndo(booking, { revertArrival, undoRevertArrival, toast }),
+    [booking, revertArrival, undoRevertArrival, toast])
+
+  const uncancel = useCallback(async () => {
+    const notes = restoreCancelledNotes(booking, { bookings, tables, groupReservations, settings })
+    const ok = await confirm(`${booking.name} · ${booking.date} ${booking.timeSlot} · ${booking.guests} 位\n${notes.join('\n')}`,
+      { title: '恢復這筆訂位？', confirmLabel: '恢復訂位' })
+    if (!ok) return false
+    return restoreCancelled(booking, { restoreCancelledBooking, onAssign, toast })
+  }, [booking, bookings, tables, groupReservations, settings, confirm, restoreCancelledBooking, onAssign, toast])
 
   const unpreassign = useCallback(async () => {
     const ok = await confirm(`解除 ${booking.name} 的預先配桌（${formatBookingTables(booking)}）？\n之後可再到排位地圖重新配桌。`,
@@ -181,6 +198,6 @@ export function useBookingActions(booking, { onAssign, onMove } = {}) {
 
   return {
     dayKind, table, minutes, stage, noshowCount, suggestion, show, moveDisabledReason,
-    seat, checkout, finalize, cancel, noshow, restore, unpreassign, assign, move,
+    seat, checkout, finalize, cancel, noshow, restore, unarrive, uncancel, unpreassign, assign, move,
   }
 }

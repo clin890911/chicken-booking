@@ -437,3 +437,16 @@ describe('不自動帶客人、不給建議桌（店主 2026-11-03）', () => {
     expect(rowOf('待排').getAttribute('aria-pressed')).toBe('false')
   })
 })
+
+describe('選著客人時改了時段', () => {
+  it('改到另一場次：清單與場次跟過去，客人不會從左側消失；之後手動切場次不被拉回', () => {
+    setup({ bookings: [BK('B1', '陳先生', FUTURE, '12:00')], tables: [TABLE('101')] })
+    mount({ date: FUTURE })
+    act(() => btns().find(b => b.textContent.trim().startsWith('午餐')).click())
+    act(() => rowOf('陳先生').click())
+    ctx.bookings = [BK('B1', '陳先生', FUTURE, '18:00')]; rerender()
+    expect(rowOf('陳先生')).toBeTruthy()
+    act(() => btns().find(b => b.textContent.trim().startsWith('午餐')).click()); rerender()
+    expect(rowOf('陳先生')).toBeFalsy()
+  })
+})

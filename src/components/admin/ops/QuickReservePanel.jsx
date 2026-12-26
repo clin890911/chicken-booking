@@ -144,7 +144,8 @@ export default function QuickReservePanel({
     : needsCombo ? '大組待併桌'
     : table ? (lockKind === 'preassign' ? `預配 ${table.number}` : `桌 ${table.number}`)
     : timeSlot ? '先不指派' : ''
-  const confirmLabel = ['確認新增', timeSlot, `${guests} 位`, tableLabel].filter(Boolean).join(' · ')
+  // 電話欄在捲動區下半，現場客沒填也能存 → 在鈕上講明，漏填看得到
+  const confirmLabel = ['確認新增', timeSlot, `${guests} 位`, tableLabel, !phone.trim() && '沒留電話'].filter(Boolean).join(' · ')
 
   const back = async () => {
     if (confirmingRef.current) return
@@ -266,17 +267,6 @@ export default function QuickReservePanel({
       </div>
 
       <div className="flex-1 min-h-0 overflow-y-auto phone:flex-none phone:overflow-visible p-3 space-y-2">
-        {/* 來源：電話（預設、電話必填）｜現場（電話選填） */}
-        <div className="flex items-center gap-1.5">
-          <span className="label !text-xs !mb-0 mr-1">來源</span>
-          {SOURCES.map(o => (
-            <button key={o.value} type="button" aria-pressed={source === o.value} aria-label={`來源：${o.label}`}
-              onClick={() => setSource(o.value)} className={chipCls(source === o.value)}>
-              {o.label}
-            </button>
-          ))}
-        </div>
-
         <HonorificNameField
           title={title}
           surname={surname}
@@ -312,7 +302,7 @@ export default function QuickReservePanel({
         {/* 電話：點欄位浮出大數字鍵盤（inputMode none：不叫出 iOS 軟鍵盤，左欄才不會被推走） */}
         <div>
           <label className="label !text-xs !mb-1">
-            電話{phoneRequired ? '' : '（選填 · 現場客可不填）'}
+            電話
             <span className="ml-1.5 text-[11px] font-semibold text-chicken-brown/50">帶顧客檔 · 過敏註記</span>
           </label>
           <input
@@ -324,16 +314,26 @@ export default function QuickReservePanel({
             onChange={e => setPhone(e.target.value.replace(/\D/g, '').slice(0, 10))}
             onClick={() => setKeypadOpen(true)}
             onFocus={() => setKeypadOpen(true)}
-            placeholder={phoneRequired ? '0912345678' : '現場客可不填'}
+            placeholder="0912345678"
             className={`w-full h-[60px] rounded-xl border-2 px-3 text-[22px] font-bold tracking-wider tabular-nums outline-none transition-all bg-white ${
               keypadOpen ? 'border-chicken-red ring-4 ring-chicken-red/20' : 'border-chicken-brown/15'}`}
           />
           <ReturningGuestBadges phone={phone} matched={matched} />
         </div>
 
-        {/* 特殊需求：chips 一下點選；備註收合（多數訂位不需要） */}
+        {/* 標籤列：來源（電話／現場，二選一）＋特殊需求；備註收合（多數訂位不需要）。
+            2026-12-26 Barry：兩種來源都會填電話，電話欄合成一個，來源降成這裡的標籤。
+            沒留電話的現場客仍可存（不逼填假號，空電話不建顧客檔）；標「電話」的一定要有號碼。 */}
         <div>
           <div className="flex items-center gap-1.5 flex-wrap">
+            <span role="group" aria-label="來源" className="inline-flex gap-1.5 pr-2 mr-0.5 border-r border-chicken-brown/15">
+              {SOURCES.map(o => (
+                <button key={o.value} type="button" aria-pressed={source === o.value} aria-label={`來源：${o.label}`}
+                  onClick={() => setSource(o.value)} className={chipCls(source === o.value)}>
+                  {o.label}
+                </button>
+              ))}
+            </span>
             {NOTE_OPTIONS.map(n => {
               const locked = n.key === 'child' && hasKids
               const active = !!notes[n.key] || locked

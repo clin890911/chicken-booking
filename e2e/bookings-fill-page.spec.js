@@ -2,7 +2,7 @@ import { test, expect } from '@playwright/test'
 
 // 頁面捲動第 2 批・A（2026-10-31）：iPad 橫向 1180×820／1180×740 上
 //   1) 訂位・今日：整頁不捲（AdminPage 內容區不溢出），頁首（統計＋搜尋＋來源篩選）固定，只有清單自己捲；
-//      lg 以上卡片 2 欄；卡片的電話、桌號、狀態、⋯ 更多都還在。
+//      lg 以上卡片 2 欄；卡片的電話、桌號、狀態、按鈕都還在。
 //   2) 編輯訂位彈窗：寬版兩欄，彈窗內不必捲；已入座仍只開放人數＋備註（#171）。
 //   3) 訂位・新增：整頁不捲，表單區自己捲、確認列固定在下方；日期快選單列、時段 6 欄。
 // 量的是 [data-testid=admin-content] 的 scrollHeight−clientHeight（同 scroll-audit 口徑）。
@@ -66,16 +66,15 @@ for (const [w, h] of [[1180, 820], [1180, 740]]) {
     const [a, b] = [await cards.nth(0).boundingBox(), await cards.nth(1).boundingBox()]
     expect(Math.abs(a.y - b.y)).toBeLessThan(2)
     expect(b.x).toBeGreaterThan(a.x + a.width - 1)
-    // 卡片內容不刪：電話、桌號、狀態、⋯ 更多
+    // 卡片內容不刪：電話、桌號、狀態；按鈕全部攤開（2026-12-26，沒有「更多」）
     const seated = cards.filter({ hasText: '陳小姐' }).first()
     await expect(seated.getByTestId('phone-full')).toHaveText('0912-000-100')
     await expect(seated.getByText('桌 101')).toBeVisible()
     await expect(seated.getByText('用餐中')).toBeVisible()
-    await expect(seated.getByLabel('陳小姐 更多操作')).toBeVisible()
+    await expect(seated.getByRole('button', { name: '直接釋出' })).toBeVisible()
 
     // ── 編輯彈窗（待到）：寬版兩欄、彈窗內不捲 ──
-    await page.locator('summary[aria-label="蔡小姐 更多操作"]').first().click()
-    await page.getByRole('button', { name: '編輯' }).first().click()
+    await cards.filter({ hasText: '蔡小姐' }).first().getByRole('button', { name: '編輯' }).click()
     const sheet = page.locator('.lg-sheet')
     await expect(sheet.getByText('編輯訂位 · #FP-8')).toBeVisible()
     await page.waitForTimeout(400)
@@ -90,8 +89,7 @@ for (const [w, h] of [[1180, 820], [1180, 740]]) {
     await expect(sheet).toHaveCount(0)
 
     // ── 編輯彈窗（已入座）：只有人數＋備註 ──
-    await page.locator('summary[aria-label="陳小姐 更多操作"]').first().click()
-    await page.getByRole('button', { name: '改人數／備註' }).first().click()
+    await seated.getByRole('button', { name: '改人數／備註' }).click()
     await expect(sheet.getByText('改人數／備註 · 陳小姐')).toBeVisible()
     await expect(sheet.getByText('大人')).toBeVisible()
     await expect(sheet.getByLabel('訂位備註')).toBeVisible()
