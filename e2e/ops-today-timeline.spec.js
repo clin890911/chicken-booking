@@ -106,6 +106,7 @@ test('整團完成後移到「已完成」區，展開仍可開回傳單', async
 
 test('備註不必點進詳情就看得到；交班待辦已移除', async ({ page }) => {
   await page.goto('/login?demo=ops')
+  await page.waitForFunction(() => localStorage.getItem('chicken_bookings_v1')?.includes('OPSDEMO-')) // 假資料是非同步灌入
   await page.evaluate(() => {
     const k = 'chicken_bookings_v1'
     const note = { '吳小姐': '長輩坐輪椅，請排靠走道', '張先生': '靠窗', '林先生': '對花生過敏' }
@@ -144,6 +145,7 @@ for (const size of [{ width: 390, height: 664 }, { width: 844, height: 390 }]) {
   test(`手機 ${size.width}×${size.height} 選桌：備註不必捲動就看得到、橫幅與桌況圖不被擠掉`, async ({ page }) => {
     await page.setViewportSize(size)
     await page.goto('/login?demo=ops')
+    await page.waitForFunction(() => localStorage.getItem('chicken_bookings_v1')?.includes('OPSDEMO-')) // 假資料是非同步灌入
     await page.evaluate(() => {
       const k = 'chicken_bookings_v1'
       const note = { '吳小姐': '長輩坐輪椅，請排靠走道', '張先生': '靠窗', '林先生': '對花生過敏' }
@@ -156,6 +158,8 @@ for (const size of [{ width: 390, height: 664 }, { width: 844, height: 390 }]) {
     await page.locator('nav').getByRole('button', { name: /現場/ }).filter({ visible: true }).first().click()
     await page.getByText('雲端同步未啟用').locator('..').evaluate(e => e.remove()) // 只有本機開發模式才有這條橫幅
     await page.getByTestId('arrival-strip').getByRole('button', { name: /張先生 到了/ }).click()
+    // 橫幅下方截 2 行；全文在地圖下方的任務卡
+    await expect(page.getByRole('region', { name: '目前選桌任務' }).getByTestId('booking-note')).toContainText('靠窗')
     const note = page.getByTestId('phone-mode-note').getByTestId('booking-note')
     await expect(note).toContainText('靠窗')
     await expect(note).toBeInViewport({ ratio: 1 })
