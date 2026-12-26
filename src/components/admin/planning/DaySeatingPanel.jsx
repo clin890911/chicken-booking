@@ -1,3 +1,4 @@
+import { guestsLabel } from '../../../utils/partySplit'
 import { useEffect, useMemo, useRef, useState } from 'react'
 import {
   User, Bus, ChevronLeft, ChevronRight, CalendarDays, Check, X, ArrowLeftRight, Ban, ExternalLink, Armchair,
@@ -603,7 +604,7 @@ function BookingRow({ item, active, onSelect }) {
       {isGroup ? <Bus size={18} className="shrink-0 text-indigo-700" aria-hidden="true" /> : <User size={18} className="shrink-0 text-amber-700" aria-hidden="true" />}
       <span className="flex-1 min-w-0">
         <span className="block text-[15px] font-semibold text-chicken-brown truncate">{item.name}{isGroup && item.label ? <span className="font-medium text-chicken-brown/70"> · {item.label}</span> : null}</span>
-        <span className="block text-xs text-chicken-brown/70 tabular-nums">{isGroup ? `團體 ${item.guests} 位` : `${item.guests} 位`}</span>
+        <span className="block text-xs text-chicken-brown/70 tabular-nums">{isGroup ? `團體 ${item.guests} 位` : guestsLabel(item.booking)}</span>
         {!isGroup && !active && noteTextOf(item.booking) && <span data-testid="row-note" className="block text-xs font-semibold text-amber-900 whitespace-pre-line break-words">備註：{noteTextOf(item.booking)}</span>}
       </span>
       <span className={`shrink-0 max-w-[45%] truncate rounded-md px-2 py-1 text-xs font-bold tabular-nums ${chip}`}>{stateText(item)}</span>

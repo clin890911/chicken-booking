@@ -8,7 +8,7 @@ import { todayTab } from './helpers/opsToday'
 //   F4  散客入座後按復原：姓氏、稱謂跟人數一起回填
 //   F5  iPad 直向人數鍵命中區寬 ≥44
 //   F6  「定位建議桌」是次鈕樣式（不是底線連結）
-//   F7  載入時人數「未選」，確認鈕「先選人數」
+//   F7  載入時人數「未選」，確認鈕「請先選桌」
 // 時間用 page.clock 固定、時區 Asia/Taipei；後台本機模式以 localStorage 為後端，攔截 admin* 雲端端點。
 
 test.use({ timezoneId: 'Asia/Taipei' })
@@ -175,8 +175,8 @@ for (const vp of [{ name: 'iPad 橫', width: 1180, height: 820 }, { name: 'iPad 
     await page.setViewportSize({ width: vp.width, height: vp.height })
     await loginToOps(page)
     const seat = page.getByTestId('walkin-seat')
-    // F7：載入時「未選」（與入座後一致），確認鈕講「先選人數」
-    await expect(seat).toHaveText('先選人數')
+    // F7：載入時「未選」（與入座後一致），確認鈕講「請先選桌」
+    await expect(seat).toHaveText('請先選桌')
     await expect(seat).toBeDisabled()
     for (let n = 1; n <= 8; n++) await expect(page.getByRole('button', { name: `${n} 位`, exact: true })).toHaveAttribute('aria-pressed', 'false')
     // F4

@@ -133,10 +133,8 @@ export default function QuickReservePanel({
   }, [keypadOpen])
 
   const displayName = composeName(title, surname, customName.trim()) || ''
-  const phoneRequired = source === 'phone'   // 現場客可不留電話（沿用新增表單 U4：空電話不建/不併顧客檔）
   const missing = [
     !displayName && '姓名',
-    phoneRequired && !phone.trim() && '電話',
     !timeSlot && '時段',
   ].filter(Boolean)
   const valid = missing.length === 0 && Number(guests) > 0
@@ -147,7 +145,7 @@ export default function QuickReservePanel({
     : needsCombo ? '大組待併桌'
     : table ? (lockKind === 'preassign' ? `預配 ${table.number}` : `桌 ${table.number}`)
     : timeSlot ? '先不指派' : ''
-  // 電話欄在捲動區下半，現場客沒填也能存 → 在鈕上講明，漏填看得到
+  // 電話不分來源一律選填（空電話不建/不併顧客檔）；欄位在捲動區下半，沒填也能存 → 在鈕上講明，漏填看得到
   const confirmLabel = ['確認新增', timeSlot, `${guests} 位`, tableLabel, !phone.trim() && '沒留電話'].filter(Boolean).join(' · ')
 
   const back = async () => {

@@ -1,5 +1,6 @@
 // seatingService：桌位 × 訂位 × 候位的協作流程
 // 是業務邏輯整合層 — UI 元件呼叫這裡的高階動作，不直接戳底層 service
+import { knownGuests, isGuestsUnknown } from '../utils/partySplit'
 import * as tableService from './tableService'
 import * as bookingService from './bookingService'
 import * as waitlistService from './waitlistService'
@@ -709,6 +710,20 @@ export function seatWaitlistMulti(waitId, tableNumbers) {
   return { ok: true, booking, tableNumbers: nums }
 }
 
+// 散客入座要寫的人數欄位。沒選人數（guestsUnknown）→ 先以所選桌的席數計並標記未填，之後在抽屜補填。
+function walkInParty(guestData, tables) {
+  if (guestData.guestsUnknown === true) return { guests: seatTotal(tables), guestsUnknown: true }
+  return { guests: Number(guestData.guests) || 2, children: guestData.children }
+}
+const seatTotal = (tables) => tables.reduce((sum, t) => sum + (Number(t.capacity) || 0), 0) || 1
+
+// 人數未填的這組換了桌（或復原換桌）→ 暫記的席數跟著新桌走
+function syncUnknownGuests(booking, tableNumbers) {
+  if (!isGuestsUnknown(booking)) return booking
+  const tables = tableNumbers.map(n => tableService.getByNumber(n)).filter(Boolean)
+  return bookingService.update(booking.id, { guests: seatTotal(tables) }) || booking
+}
+
 // === 直接入座（外場手動現場開檯）===
 // 用於：沒訂位、沒取候位的散客直接入座
 export function walkInSeat(tableNumber, guestData) {
@@ -720,8 +735,7 @@ export function walkInSeat(tableNumber, guestData) {
   const booking = bookingService.create({
     name: guestData.name || '散客',
     phone: guestData.phone || '',
-    guests: Number(guestData.guests) || 2,
-    children: guestData.children,
+    ...walkInParty(guestData, [table]),
     date: todayStr(),
     timeSlot: nowTimeSlot(),
     source: 'walkin',
@@ -755,15 +769,15 @@ export function walkInSeatMulti(tableNumbers, guestData) {
   }
   // ★ 併桌必須同一樓層（一組客人不可能分坐兩層）——service 層硬擋，繞過 UI 也擋得住
   if (floors.size > 1) return { ok: false, error: '併桌必須在同一樓層，請改選同層的桌' }
-  const guests = Number(guestData.guests) || 2
+  const party = walkInParty(guestData, picked)
+  const { guests } = party
   if (guests > squeezeSeats(picked)) return { ok: false, error: squeezeShortError(picked, guests) }
 
   const [mainTable, ...extra] = nums
   const booking = bookingService.create({
     name: guestData.name || '散客',
     phone: guestData.phone || '',
-    guests,
-    children: guestData.children,
+    ...party,
     date: todayStr(),
     timeSlot: nowTimeSlot(),
     source: 'walkin',
@@ -906,7 +920,8 @@ export function replaceSeatedBookingTables(bookingId, tableNumbers, { now = new 
     floors.add(t.floor)
   }
   if (floors.size > 1) return { ok: false, error: '併桌必須在同一樓層，請改選同層的桌' }
-  if (Number(booking.guests) > squeezeSeats(picked)) return { ok: false, error: squeezeShortError(picked, booking.guests) }
+  // 人數未填：暫記的席數不是真人數，不拿來擋（6 人桌的兩位客人要能換到 4 人桌）
+  if (knownGuests(booking) > squeezeSeats(picked)) return { ok: false, error: squeezeShortError(picked, booking.guests) }
   const start = tables.find(t => String(t.number) === original[0])?.seatedAt
     || original.map(n => tables.find(t => String(t.number) === n)?.seatedAt).find(Boolean)
     || booking.actualArrivalTime || null
@@ -928,8 +943,9 @@ export function replaceSeatedBookingTables(bookingId, tableNumbers, { now = new 
   try {
     const written = tableService.bulkWrite(next)
     if (!written.ok) return written
-    const changed = bookingService.assignTables(bookingId, nums)
-    if (!changed) throw new Error('訂位不存在')
+    const assigned = bookingService.assignTables(bookingId, nums)
+    if (!assigned) throw new Error('訂位不存在')
+    const changed = syncUnknownGuests(assigned, nums)
     // releasedPreassigns：被這次換桌解除的他筆預配（復原 undoSeatedMove 時由呼叫端交給 restoreOverriddenAssignment 還回去）
     const releasedPreassigns = []
     for (const id of new Set(overridden.map(c => c.booking.id))) {
@@ -993,6 +1009,7 @@ export function undoSeatedMove(snap = {}, toTableNumbers = []) {
     currentBookingId: bookingId, currentRef: null, seatedAt: f.status === 'reserved' ? null : (f.seatedAt || null),
   }))
   bookingService.assignTables(bookingId, fromNums)
+  syncUnknownGuests(booking, fromNums)
   return { ok: true, tableNumbers: fromNums }
 }
 

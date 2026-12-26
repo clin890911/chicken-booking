@@ -11,6 +11,7 @@ export default function PartySizeField({ total, kids = 0, onChange, max = 200, a
   // 不可走 normalizeSplit——它會把 0 夾成 1，畫面就變成預選「1 位」。
   const unset = !(Number(total) > 0)
   const { adults, children } = unset ? { adults: 0, children: 0 } : normalizeSplit(total, kids)
+  // 大人未選時小孩「＋」鎖住：否則總數變 1、小孩又被 normalizeSplit 夾成 0，畫面默默變成「1 位」並存進去
   const lg = size === 'lg'
   const setAdults = (a) => onChange(a + children, children)
   const setKids = (c) => onChange(adults + c, c)
@@ -18,7 +19,7 @@ export default function PartySizeField({ total, kids = 0, onChange, max = 200, a
   const kidStepper = (
     <div className="flex items-center gap-2 flex-shrink-0">
       <span className={`label !mb-0 ${lg ? '!text-xs' : ''}`}>小孩</span>
-      <NumberStepper value={children} onChange={setKids} min={0} max={Math.max(0, max - adults)} ariaLabel="小孩人數" />
+      <NumberStepper value={children} onChange={setKids} min={0} max={unset ? 0 : Math.max(0, max - adults)} ariaLabel="小孩人數" />
     </div>
   )
   const totalLine = children > 0 && (

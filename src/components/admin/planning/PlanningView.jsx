@@ -1,3 +1,4 @@
+import { guestsLabel } from '../../../utils/partySplit'
 import { useMemo, useState, useEffect } from 'react'
 import { useBooking } from '../../../contexts/BookingContext'
 import { useAuth } from '../../../contexts/AuthContext'
@@ -244,7 +245,7 @@ export default function PlanningView({ onGoToday, onMoveTable, pendingPreassign,
       seatingId: seatingForSlot(settings, booking.timeSlot)?.id || null,
       kind: 'walkin',
       agencyName: booking.name || '散客',
-      batchLabel: `${booking.guests || 0} 位 · ${booking.timeSlot || ''}`,
+      batchLabel: `${guestsLabel(booking)} · ${booking.timeSlot || ''}`,
     })
     setPane('map')
   }

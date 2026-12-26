@@ -1,3 +1,4 @@
+import { guestsLabel } from '../../utils/partySplit'
 import { memo, useState } from 'react'
 import { Badge } from '../ui'
 import EditBookingModal from './EditBookingModal'
@@ -71,7 +72,7 @@ function BookingCard({ booking, onAssign, onMove }) {
               <span className="text-base font-bold text-chicken-brown">{booking.name}</span>
               {/* 完整電話（純文字、不截斷；撥號只走「聯絡」鈕，同現場今日訂位卡） */}
               {formatPhone(booking.phone) && <span data-testid="phone-full" className="text-sm font-bold tabular-nums whitespace-nowrap text-chicken-brown">{formatPhone(booking.phone)}</span>}
-              <span className="text-sm text-chicken-brown/60">{booking.guests} 位</span>
+              <span className="text-sm text-chicken-brown/60">{guestsLabel(booking)}</span>
               {booking.assignedTableId && (
                 tableKind === 'preassign' ? (
                   <span data-kind="preassign"

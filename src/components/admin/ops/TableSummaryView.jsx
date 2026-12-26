@@ -26,8 +26,8 @@ function StoreCard({ store, onOpenLog }) {
         {store.phase && <span className="text-[11px] font-semibold text-chicken-brown/60 truncate">{store.phase}</span>}
       </div>
       <div data-store-stats className="grid grid-cols-2 sm:grid-cols-3 gap-2">
-        {cell('用餐中', store.dining, '桌', store.occSeats, 'text-orange-800')}
-        {cell('在席人數', store.occSeats, '人', null)}
+        {cell('用餐中', store.dining, '桌', store.occUnknown > 0 ? `約 ${store.occSeats}` : store.occSeats, 'text-orange-800')}
+        {cell('在席人數', store.occSeats, store.occUnknown > 0 ? `人（含 ${store.occUnknown} 組未填）` : '人', null)}
         {cell('可入座', store.vacant, '桌', null, 'text-emerald-800', store.vacantSeats)}
         {cell('90 分內將到', store.soon, '組', null, 'text-sky-800')}
         {cell('待清桌', store.cleaning, '桌', null, 'text-amber-800')}

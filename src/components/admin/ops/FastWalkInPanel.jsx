@@ -15,8 +15,8 @@ import { History } from 'lucide-react'
 import RiskAck from './RiskAck'
 import { SEAT_PRIMARY, SEAT_SECONDARY } from './seatButtons'
 
-// 現場常駐「帶位」面板（v3）：順序不拘的狀態機——系統只需要「桌」和「幾位」，
-// 先點桌或先選人數都行，兩者到齊底部的確認鈕才亮；確認＝入座（唯一語意，不再二次確認）。
+// 現場常駐「帶位」面板（v3）：順序不拘的狀態機——系統只需要「桌」，
+// 人數可不選（店主 2026-12-26：尖峰直接入座，之後在桌位抽屜補填）；選了桌底部的確認鈕就亮；確認＝入座（唯一語意，不再二次確認）。
 //
 // 併桌統一在同一條路徑：selected 是桌陣列，一桌走 walkInSeat、多桌走 walkInSeatMulti，
 // 同一個手勢靠陣列長度分派（舊版另開 walkin-multi mode，且漏了預配/團保兩道防呆）。
@@ -76,7 +76,7 @@ export default function FastWalkInPanel({
   const seats = tables.reduce((sum, t) => sum + (t.capacity || 0), 0)
   // 擠一擠：每桌可多坐 1 位（6 人桌坐 7 位），超過原席數照樣可入座、但標黃提醒
   const maxSeats = squeezeSeats(tables)
-  const enough = tables.length > 0 && g > 0 && maxSeats >= g
+  const enough = tables.length > 0 && maxSeats >= g   // g=0（未選人數）照樣可入座
   const squeezed = enough && seats < g
 
   // 即時可坐判定（不估時間）。已選桌看合計席數；沒選桌才給建議。
@@ -86,7 +86,7 @@ export default function FastWalkInPanel({
   if (tables.length > 0) {
     const label = tables.map(t => t.number).join(' + ')
     verdict = g <= 0
-      ? { tone: 'idle', icon: 'chair', text: `${label}（${seats} 席）· 請選人數` }
+      ? { tone: 'idle', icon: 'chair', text: `${label}（${seats} 席）· 人數可不選，之後再補` }
       : squeezed
         ? { tone: 'multi', icon: 'warning', text: `${g} 位 → ${label}（${seats} 席・超坐 ${g - seats} 位）` }
         : enough
@@ -115,12 +115,11 @@ export default function FastWalkInPanel({
   const blockedByWarning = !!warning && !override
   const ready = enough && !blockedByWarning
   // 停用時講「還缺哪一步」（灰底，不是淡紅——淡紅像錯誤，walkthrough #16）。
-  // 人數優先：入座後人數回到「未選」（C 包 #14），下一組一定要重新點人數，不會沿用到上一組的預設 2。
+  // 人數不是必填：入座後人數仍回到「未選」（C 包 #14），沒點就記「人數未填」，不會沿用到上一組的人數。
   const slideLabel = enough
     ? (blockedByWarning ? '請先勾選上方確認' : '確認入座 →')
-    : g <= 0 ? '先選人數'
-      : tables.length === 0 ? '請先選桌'
-        : '席數不足 · 再加一桌'
+    : tables.length === 0 ? '請先選桌'
+      : '席數不足 · 再加一桌'
 
   // 目前組好的稱呼（已選桌卡片與入座共用同一份，卡片上看到什麼就是會存進去的什麼）
   const displayName = composeName(title, surname, customName.trim()) || matched?.name || ''
@@ -134,7 +133,6 @@ export default function FastWalkInPanel({
 
   const seat = () => {
     if (!tables.length) return toast.error('請先點桌況圖選一張桌')
-    if (!(g > 0)) return toast.error('請選人數')
     if (maxSeats < g) return toast.error(`${g} 位坐不下 ${tables.map(t => t.number).join(' + ')}（${seats} 席）`)
     if (seatFired.current || blockedByWarning) return false
     seatFired.current = true
@@ -142,7 +140,7 @@ export default function FastWalkInPanel({
     const allergyNote = matched?.allergies ? `過敏：${matched.allergies}` : ''
     const noteText = [notes.trim(), allergyNote].filter(Boolean).join('；')
     const ok = onSeat?.({
-      name: nm, phone: phone.trim(), guests: g, children: normalizeSplit(g, kids).children, notes: noteText,
+      name: nm, phone: phone.trim(), guests: g, guestsUnknown: g <= 0, children: normalizeSplit(g, kids).children, notes: noteText,
       // 🔴 staffNotes＝店員手打的那段，**不含**由電話帶出的「過敏：xxx」。
       // M6「沿用上一組」只能沿用這個；用 noteText 會把上一位客人的過敏資訊
       // 帶到下一組的訂位上（個資外洩＋出餐安全）。
@@ -305,7 +303,7 @@ export default function FastWalkInPanel({
           )}
           <button data-testid="walkin-seat" type="button" onClick={seat} disabled={!ready}
             className={`${SEAT_PRIMARY} w-full min-h-[60px] text-lg !whitespace-normal`}>
-            {ready ? `確認入座 · ${displayName || '現場客'} ${g} 位 · ${tables.map(t => t.number).join(' + ')}` : <GlyphText>{slideLabel}</GlyphText>}
+            {ready ? `確認入座 · ${displayName || '現場客'}${g > 0 ? ` ${g} 位` : ''} · ${tables.map(t => t.number).join(' + ')}${g > 0 ? '' : '（人數未填）'}` : <GlyphText>{slideLabel}</GlyphText>}
           </button>
           {showNextWaitlist && <button type="button" onClick={onNextWaitlist} className={`${SEAT_SECONDARY} w-full`}>帶下一組候位</button>}
         </div>

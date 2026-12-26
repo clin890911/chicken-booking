@@ -23,6 +23,25 @@ export function splitSuffix(record) {
   return children > 0 ? `（大${adults}・小${children}）` : ''
 }
 
+// 帶位時沒選人數（店主 2026-12-26 要求可直接入座）。作法：guests 先以該桌席數計（桌已整張被佔，名額照扣、
+// 不會變 0 位而讓線上超賣），另記 guestsUnknown=true；店員補填人數時寫回 false（雲端是 merge，不可用刪欄位表示）。
+export const isGuestsUnknown = (record) => record?.guestsUnknown === true
+
+// 真正知道的人數；未填回 0（換桌的容量判斷、提示文字用，不可拿暫記的席數去擋客人換小桌）
+export function knownGuests(record) {
+  return isGuestsUnknown(record) ? 0 : (Number(record?.guests) || 0)
+}
+
+// 給店員看的人數：未填就老實寫，不把暫記的席數當成真的人數
+export function guestsLabel(record) {
+  return isGuestsUnknown(record) ? '人數未填' : `${record?.guests || 0} 位`
+}
+
+// CSV 備註欄：人數未填的單在最前面註明，統計時才分得出哪些人數是暫記的席數
+export function csvNoteText(record) {
+  return [isGuestsUnknown(record) && '[人數未填，以席數計]', record?.notes?.text].filter(Boolean).join(' ')
+}
+
 // 寫入用欄位：有小孩、或原紀錄本來就有拆分（force，要能改回 0）才寫 adults/children；
 // 否則回空物件，舊單／只有大人的單維持原本形狀（不平白多出欄位）。
 export function splitFields(total, kids, { force = false } = {}) {

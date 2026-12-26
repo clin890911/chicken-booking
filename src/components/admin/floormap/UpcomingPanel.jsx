@@ -18,7 +18,7 @@ import { getNoshowCount } from '../../../services/bookingService'
 import Icon from '../../ui/Icon'
 import { MOVE_COMBO_REASON, useBookingActions } from '../../booking/useBookingActions'
 import { formatPhone } from '../../../utils/phoneFormat'
-import { splitSuffix } from '../../../utils/partySplit'
+import { splitSuffix, guestsLabel } from '../../../utils/partySplit'
 import { cancelWithUndo } from '../../../utils/bookingActions'
 import EditBookingModal from '../../booking/EditBookingModal'
 import BookingNote from '../../booking/BookingNote'
@@ -108,7 +108,7 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
               尖峰時也不會誤撥。電話不截斷，人數那段在窄欄時可截斷。 */}
           <div className="flex items-baseline gap-2 mt-0.5 min-w-0">
             {formatPhone(b.phone) && <span data-testid="phone-full" className="text-sm tabular-nums whitespace-nowrap flex-shrink-0 font-bold text-chicken-brown">{formatPhone(b.phone)}</span>}
-            <span className="text-xs text-chicken-brown/60 truncate">{b.guests} 位{splitSuffix(b)}</span>
+            <span className="text-xs text-chicken-brown/60 truncate">{guestsLabel(b)}{splitSuffix(b)}</span>
           </div>
         </div>
         {/* 右上角＝桌號徽章（Barry 2026-10-17：「幾分後到」與左邊時段重複，客人到領位台時最要看的是坐哪桌）。
@@ -190,7 +190,7 @@ function CancelledRow({ b, onAssignTable }) {
         <span className="shrink-0 text-xs font-bold text-chicken-brown/60 tabular-nums">{b.timeSlot}</span>
         <span className="font-bold text-sm text-chicken-brown truncate">{b.name}</span>
         {formatPhone(b.phone) && <span data-testid="phone-full" className="text-xs font-bold tabular-nums whitespace-nowrap shrink-0 text-chicken-brown">{formatPhone(b.phone)}</span>}
-        <span className="text-xs text-chicken-brown/60 whitespace-nowrap">{b.guests} 位</span>
+        <span className="text-xs text-chicken-brown/60 whitespace-nowrap">{guestsLabel(b)}</span>
       </div>
       <BookingNote booking={b} className="mt-1.5" />
       {act.show.uncancel && <button type="button" onClick={act.uncancel} className={`${SEAT_SECONDARY} !px-3 text-xs mt-1.5`}>恢復訂位</button>}
@@ -213,7 +213,7 @@ function SeatedRow({ b, now, onOpenTable, onMoveTable, onEdit, perms }) {
         <span className="shrink-0 min-w-[44px] text-center rounded-md bg-chicken-brown/10 px-1.5 py-1 text-xs font-bold text-chicken-brown">{tables.join('+') || '—'}</span>
         <span className="font-bold text-sm text-chicken-brown truncate">{b.name}</span>
         {formatPhone(b.phone) && <span data-testid="phone-full" className="text-xs font-bold tabular-nums whitespace-nowrap shrink-0 text-chicken-brown">{formatPhone(b.phone)}</span>}
-        <span className="text-xs text-chicken-brown/60 truncate">{b.guests} 位{SOURCE_ZH[b.source] ? ` · ${SOURCE_ZH[b.source]}` : ''}</span>
+        <span className="text-xs text-chicken-brown/60 truncate">{guestsLabel(b)}{SOURCE_ZH[b.source] ? ` · ${SOURCE_ZH[b.source]}` : ''}</span>
         {since != null && <span className="ml-auto shrink-0 text-[11px] font-bold text-chicken-brown/60">用餐 {since} 分</span>}
       </div>
       <BookingNote booking={b} className="mt-1.5" />

@@ -1,3 +1,4 @@
+import { guestsLabel } from '../../../utils/partySplit'
 import { useMemo, useState, useEffect, useCallback } from 'react'
 import FloorMap from '../floormap/FloorMap'
 import StatGroup from '../../ui/StatGroup'
@@ -148,7 +149,7 @@ export default function SlotMapPanel({
     const first = (tables || []).find(t => nums.includes(t.number))
     if (first?.floor) setFloor(first.floor)
     setSelectedTable(null)
-    setFocus({ tables: nums, agencyName: `${booking.name || '散客'}`, batchLabel: `${booking.guests || 0} 位 · ${booking.timeSlot || ''}` })
+    setFocus({ tables: nums, agencyName: `${booking.name || '散客'}`, batchLabel: `${guestsLabel(booking)} · ${booking.timeSlot || ''}` })
   }
 
   const handleTableClick = (number) => {
@@ -333,7 +334,7 @@ export default function SlotMapPanel({
                       <Icon name="person" size={18} className="text-chicken-yellow" />
                       <span className="flex-1 min-w-0">
                         <span className="block text-sm font-semibold text-chicken-brown truncate">{occ.booking?.name}</span>
-                        <span className="block text-xs text-chicken-brown/60 tabular-nums">{occ.booking?.guests} 位 · {occ.booking?.timeSlot} · {occ.booking?.phone || '—'}</span>
+                        <span className="block text-xs text-chicken-brown/60 tabular-nums">{guestsLabel(occ.booking)} · {occ.booking?.timeSlot} · {occ.booking?.phone || '—'}</span>
                         {occ.booking?.notes?.text && <span className="block text-[11px] text-chicken-brown/55 mt-0.5 line-clamp-2">「{occ.booking.notes.text}」</span>}
                       </span>
                       <Icon name="chevronRight" size={14} strokeWidth={2.2} className="text-chicken-brown/30" />
@@ -371,7 +372,7 @@ export default function SlotMapPanel({
                       className="tap flex-1 min-w-0 flex items-center gap-2 text-left py-1">
                       <Icon name="person" size={18} className="text-chicken-yellow" />
                       <span className="text-sm font-semibold text-chicken-brown truncate">{b.name}</span>
-                      <span className="text-xs text-chicken-brown/60 tabular-nums shrink-0">{b.timeSlot} · {b.guests} 位</span>
+                      <span className="text-xs text-chicken-brown/60 tabular-nums shrink-0">{b.timeSlot} · {guestsLabel(b)}</span>
                     </button>
                     {canPreassign && (
                       <button type="button" onClick={() => startAssign(b)} disabled={dayClosed}

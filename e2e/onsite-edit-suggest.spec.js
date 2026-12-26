@@ -108,7 +108,7 @@ test('現場改人數：坐不下 → 解除桌位並提示重新指派', async 
   await expect(page.getByTestId('edit-table-note')).toContainText('會解除桌位')
   await page.getByRole('button', { name: '儲存變更' }).click()
 
-  await expect(page.getByText('已更新 王先生，已解除桌位 105，請重新指派')).toBeVisible()
+  await expect(page.getByText(/已更新 王先生 · .*已解除桌位 105/)).toBeVisible()
   await expect(card.getByRole('button', { name: '指派桌位' })).toBeVisible()
   const { bookings, tables } = await readState(page)
   expect(bookings.find(b => b.id === WANG.id)).toMatchObject({ guests: 6, assignedTableId: null })

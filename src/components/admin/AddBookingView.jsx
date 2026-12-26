@@ -231,18 +231,17 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
   })
   const draftLabel = (f) => [composeName(f.title, f.surname, String(f.customName || '').trim()) || f.phone || '未填姓名', dayLabel(f.date), f.slotTouched && f.timeSlot, `${f.guests} 位`].filter(Boolean).join(' · ')
 
-  // 來源＝現場：電話選填。現場客常不留電話，過去必填逼得店員填 09000000 這類假號，
+  // 電話一律選填，不分來源（店主 2026-12-26：登記時可能沒拿到電話，不可擋；沒填時確認鈕標「沒留電話」）。
+  // 過去必填逼得店員填 09000000 這類假號，
   // 而 create 依電話 upsert 顧客檔 → 不同客人被併成同一個顧客檔（過敏備註、no-show 次數全混在一起）。
   // 空電話本來就不建/不併顧客檔（bookingService.create／customerService.upsert 都有守門）。
-  const phoneOptional = source === 'walkin'
 
   // 缺漏清單：底部黏性列即時顯示「還差哪幾欄」，點 pill 捲到該欄
   const missing = useMemo(() => [
-    !phoneOptional && !phone.trim() && { key: 'phone', label: '電話', ref: phoneRef },
     !name.trim() && { key: 'name', label: '姓名', ref: nameRef },
     !(guests > 0) && { key: 'guests', label: '人數', ref: guestsRef },
     !timeSlot && { key: 'slot', label: '時段', ref: slotRef },
-  ].filter(Boolean), [phoneOptional, phone, name, guests, timeSlot])
+  ].filter(Boolean), [name, guests, timeSlot])
   const valid = missing.length === 0
 
   // === 桌位（僅今天）===
@@ -461,13 +460,12 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
         <div className="space-y-3">
           <div ref={phoneRef} className="relative">
             <Input
-              label={phoneOptional ? '電話（選填 · 現場客可不填）' : '電話（鍵入時自動帶顧客檔）'}
+              label="電話（選填 · 鍵入時自動帶顧客檔）"
               type="tel"
               inputMode="numeric"
               value={phone}
               onChange={e => setPhone(e.target.value)}
-              placeholder={phoneOptional ? '現場客可不填' : '0912345678'}
-              error={attempted && !phoneOptional && !phone.trim() ? '必填' : ''}
+              placeholder={source === 'walkin' ? '現場客可不填' : '0912345678'}
             />
             {(matchedCustomer || noshowCount > 0) && (
               <div className="mt-2 flex flex-wrap gap-2 text-xs">
@@ -685,7 +683,7 @@ export default function AddBookingView({ onCreated, onAssignTable, onMoveTable, 
               </div>
             )}
             <Button onClick={handleSubmit} disabled={busy} className="flex-1 min-w-[112px] min-h-[44px]">
-              {busy ? '建立中...' : valid ? `確認新增 · ${dayLabel(date)} ${timeSlot} · ${guests} 位${tableSuffix}` : '確認新增'}
+              {busy ? '建立中...' : valid ? `確認新增 · ${dayLabel(date)} ${timeSlot} · ${guests} 位${tableSuffix}${phone.trim() ? '' : ' · 沒留電話'}` : '確認新增'}
             </Button>
           </div>
         </div>

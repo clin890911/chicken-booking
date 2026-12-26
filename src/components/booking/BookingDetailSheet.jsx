@@ -1,3 +1,4 @@
+import { guestsLabel, isGuestsUnknown } from '../../utils/partySplit'
 import { useEffect, useMemo, useState } from 'react'
 import { Modal } from '../ui'
 import { useBooking } from '../../contexts/BookingContext'
@@ -151,7 +152,7 @@ function SheetBody({ booking, onClose, onAssign, onFocusTable, onMove }) {
 
       {/* 關鍵資訊 */}
       <div className="grid grid-cols-2 gap-2">
-        <Fact icon="users" label="人數">{booking.guests} 位</Fact>
+        <Fact icon="users" label="人數">{guestsLabel(booking)}{isGuestsUnknown(booking) ? `（先以 ${booking.guests} 位計）` : ''}</Fact>
         <Fact icon="chair" label={act.dayKind === 'future' && tableNums.length ? '預配桌位' : '桌位'}
           tone={tableNums.length ? (booking.status === 'arrived' ? 'bg-orange-50' : 'bg-emerald-50') : 'bg-amber-50'}>
           {tableNums.length ? tableNums.join(' + ') : <span className="text-amber-700">未配桌</span>}
@@ -223,7 +224,7 @@ function SheetBody({ booking, onClose, onAssign, onFocusTable, onMove }) {
                     <div key={h.id} className="flex items-center gap-2 text-[11px] text-chicken-brown/70 tabular-nums">
                       <span className="font-bold w-[64px] shrink-0">{h.date ? dayLabel(h.date) : '—'}</span>
                       <span className="w-10 shrink-0">{h.timeSlot || '—'}</span>
-                      <span className="shrink-0">{h.guests} 位</span>
+                      <span className="shrink-0">{guestsLabel(h)}</span>
                       {h.assignedTableId && <span className="shrink-0">桌 {formatBookingTables(h)}</span>}
                       <span className={`ml-auto shrink-0 text-[10px] font-bold px-1.5 py-0.5 rounded-full ${hs.color}`}>{hs.label}</span>
                     </div>

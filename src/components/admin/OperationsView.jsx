@@ -1,3 +1,4 @@
+import { knownGuests, isGuestsUnknown } from '../../utils/partySplit'
 import BookingNote from '../booking/BookingNote'
 import { toastWaitlistSeat } from '../../utils/waitlistSeatToast'
 import SyncStatusPill from '../layout/SyncStatusPill'
@@ -320,7 +321,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
   const [detailBookingId, setDetailBookingId] = useState(null)
 
   // === 現場帶位 v3（順序不拘）===
-  // 系統只需要「桌」和「人數」：先點桌或先選人數都行，兩者到齊由面板的滑動手勢入座。
+  // 系統只需要「桌」和「人數」：選了桌就能確認入座，人數可不選（之後在抽屜補填）。
   // 桌的真相放這裡（不放面板內），桌況圖與帶位面板共用同一份，避免兩邊各記一套。
   // 人數初值＝「未選」（0），與入座後歸零一致（C 包驗收 F7）：預選 2 位會讓第一組 4 位被當 2 位入座。
   const [walkinGuests, setWalkinGuests] = useState(0)
@@ -611,7 +612,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
       const original = [booking.assignedTableId, ...(booking.extraTableIds || [])].filter(Boolean).map(String)
       const suitable = new Set(findSuitableTables(1).map(t => t.number))
       tables.filter(t => original.includes(String(t.number)) && ['dining', 'reserved'].includes(t.status) && String(t.currentBookingId) === String(booking.id) && !t.currentRef && isTableUsableOnDate(t, todayStr())).forEach(t => suitable.add(t.number))
-      startMultiMode({ kind: 'booking', booking, need: Number(booking.guests), lockKind: 'now', suitable: [...suitable], replacing: true })
+      startMultiMode({ kind: 'booking', booking, need: knownGuests(booking), lockKind: 'now', suitable: [...suitable], replacing: true })
       const focus = tables.find(t => String(t.number) === original[0])
       if (focus) setFloor(focus.floor)
       return
@@ -1147,7 +1148,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
       if (mode.booking.status !== 'arrived') releaseOverlappingPreassigns(overridden, { releaseOverriddenAssignment, toast })
       // D1：已入座整組換桌帶「復原換桌」（r.undo 只有已入座才有；未到店改桌照舊只出成功訊息）
       toastMovedWithUndo(r, {
-        name: mode.booking.name, guests: mode.booking.guests, toTables: mode.selected, undoSeatedMove, restoreOverriddenAssignment, restoreReleasedPreassigns, restoreNote, toast,
+        name: mode.booking.name, guests: knownGuests(mode.booking), toTables: mode.selected, undoSeatedMove, restoreOverriddenAssignment, restoreReleasedPreassigns, restoreNote, toast,
       })
       flashAssigned(mode.selected[0])
       returnToModeSource()
@@ -1316,6 +1317,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
     if (!nums.length) { toast.error('請先點桌況圖選一張桌'); return false }
     const guestData = {
       name: payload.name, phone: payload.phone, guests: payload.guests, children: payload.children, notes: payload.notes,
+      guestsUnknown: payload.guestsUnknown === true,
     }
     // 帶位前記下被覆蓋的預配（面板警示逐桌列出的那幾筆；店員已勾「仍要帶」才滑得動）
     const overridden = nums.flatMap(n => walkinConflictsFor(n))
@@ -1324,12 +1326,12 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
     // 只解除用餐時段重疊的；快照帶進復原，按「復原」時一併還回去
     const releasedPreassigns = releaseOverlappingPreassigns(overridden, { releaseOverriddenAssignment, toast })
     const name = r.booking?.name || '散客'
-    const guests = r.booking?.guests || payload.guests
+    const guests = payload.guestsUnknown ? 0 : (r.booking?.guests || payload.guests) // 0＝人數未填：提示不寫人數、復原回到未選
     const snap = { bookingId: r.booking?.id, tableNumbers: nums, name, guests, at: Date.now(), releasedPreassigns, form: payload.form || null }
     setLastSeated(snap)
     // M6：供下一組一鍵沿用。只存店員手打的 staffNotes——payload.notes 還含著
     // 由電話帶出的「過敏：xxx」，沿用會把上一位客人的過敏資訊掛到新客人身上。
-    setLastParty({ guests, children: Number(payload.children) || 0, notes: payload.staffNotes || '' })
+    if (guests > 0) setLastParty({ guests, children: Number(payload.children) || 0, notes: payload.staffNotes || '' })
     flashAssigned(nums[0])
     setWalkinTableNumbers([])
     setWalkinMultiOn(false)
@@ -1602,7 +1604,7 @@ export default function OperationsView({ pendingAssign, onAssignDone, pendingMov
           ) : mode ? (
             <div role="region" aria-label="目前選桌任務" className="bg-white rounded-xl border border-chicken-brown/15 p-4 space-y-3">
               <h2 className="font-bold text-lg">{mode.replacing || mode.type === 'move' ? '換桌' : mode.kind === 'waitlist' || mode.type === 'seat-waitlist' ? '候位入座' : mode.kind === 'arrive' ? '選桌入座' : mode.type === 'group-reseat' ? '團體改派' : mode.type === 'group-move' ? '團體換桌' : mode.type === 'group-add' ? '團體加桌' : '指派桌位'}</h2>
-              <p className="font-bold">{mode.booking?.name || mode.wait?.name || mode.group?.agencyName} · {mode.need || mode.booking?.guests || mode.wait?.partySize || mode.batch?.guests} 位</p>
+              <p className="font-bold">{mode.booking?.name || mode.wait?.name || mode.group?.agencyName} · {isGuestsUnknown(mode.booking) && !mode.need ? '人數未填' : `${mode.need || mode.booking?.guests || mode.wait?.partySize || mode.batch?.guests} 位`}</p>
               <BookingNote booking={mode.booking || mode.wait} full />
               {mode.booking?.assignedTableId && <p>原桌：{[mode.booking.assignedTableId, ...(mode.booking.extraTableIds || [])].join(' + ')}（確認成功前保留）</p>}
               <p>目標桌：{(mode.selected?.length ? mode.selected.join(' + ') : pendingConfirm) || '尚未選桌'}</p>

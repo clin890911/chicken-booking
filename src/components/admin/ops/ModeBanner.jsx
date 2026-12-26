@@ -123,7 +123,7 @@ export default function ModeBanner({ layout = 'top', tables = [], onLocateSugges
           <header className={`flex-none ${TASK.header} px-4 py-3`}>
             <div className="flex items-center gap-2 text-base font-bold">
               <Icon name={isWaitlist ? 'traffic' : 'bookings'} size={18} />
-              <span>{title}：{name} {need} 位</span>
+              <span>{title}：{name} {need > 0 ? `${need} 位` : '人數未填'}</span>
             </div>
             <div className="mt-1 text-xs opacity-90">{writeNote}</div>
           </header>
@@ -148,7 +148,7 @@ export default function ModeBanner({ layout = 'top', tables = [], onLocateSugges
               <div className="flex items-center gap-2 flex-wrap">
                 {/* 兩態都有 1px 邊框：夠／不夠切換時高度不變（「＋再加一桌」不跟著跳 2px） */}
                 <span className={`inline-flex items-center px-2.5 py-1 rounded-lg font-bold text-sm border ${enough ? 'bg-emerald-700 border-emerald-700 text-white' : 'bg-white text-chicken-brown'}`}>
-                  已選 {multiSeats}/{need} 席 · {selected.length} 桌
+                  已選 {need > 0 ? `${multiSeats}/${need}` : multiSeats} 席 · {selected.length} 桌
                 </span>
                 {squeezeBadge}
               </div>
@@ -194,9 +194,9 @@ export default function ModeBanner({ layout = 'top', tables = [], onLocateSugges
         <div className="flex items-center justify-between gap-3">
           <div className="text-sm font-bold flex-1 flex items-center gap-2 flex-wrap">
             <Icon name={isWaitlist ? 'traffic' : 'bookings'} size={18} />
-            <span>{title}：{name} {need} 位</span>
+            <span>{title}：{name} {need > 0 ? `${need} 位` : '人數未填'}</span>
             <span className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-lg font-bold text-sm border ${enough ? 'bg-emerald-700 border-emerald-700 text-white' : 'bg-white border-chicken-brown/15 text-chicken-brown'}`}>
-              已選 {multiSeats}/{need} 席 · {selected.length} 桌
+              已選 {need > 0 ? `${multiSeats}/${need}` : multiSeats} 席 · {selected.length} 桌
             </span>
             {squeezeBadge}
             <span className="text-xs text-chicken-brown/70 phone:hidden">{multi ? '點桌加 / 減 · 可選多桌' : '點別張＝改選 · 點同一張＝取消'}</span>

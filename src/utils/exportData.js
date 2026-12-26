@@ -3,6 +3,7 @@
 //  - 日期過濾用 YYYY-MM-DD 字串比較（與 CalendarView 的月前綴過濾同模式）
 //  - 團體的旅行社/導遊一律用 agencyId/guideId 過濾；Name 欄位只是顯示快照
 //  - 場次（場次=餐期）由 timeSlot 經 settings.seatings 推導，永不持久化
+import { csvNoteText } from './partySplit'
 import { seatingForSlot } from './timeSlots'
 import { formatBookingTables } from './bookingTables'
 import { formatAttribution } from './adAttribution'
@@ -127,7 +128,7 @@ export function buildBookingsCSV(bookings, settings) {
     BOOKING_STATUS_LABELS[b.status] || b.status || '',
     formatBookingTables(b),
     b.notes?.pet ? 'Y' : '', b.notes?.child ? 'Y' : '', b.notes?.mobility ? 'Y' : '',
-    b.notes?.text || '', b.createdAt || '',
+    csvNoteText(b), b.createdAt || '',
   ])
   return toCSV(headers, rows)
 }
