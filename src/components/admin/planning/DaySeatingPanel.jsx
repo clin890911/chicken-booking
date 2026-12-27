@@ -187,7 +187,7 @@ export default function DaySeatingPanel({
   const mapByTable = assign ? assign.byTable : occupancy.byTable
   // 地圖「全天」：清單列全天、又不是正在排位 → 每桌列出當天所有客人。排位中一律看這位客人的場次（才知道哪張能選）。
   const dayMap = allDay && !assignMode
-  const dayTurns = useMemo(() => buildTableDayTurns(list), [list])
+  const dayTurns = useMemo(() => buildTableDayTurns(list, { groupReservations, date }), [list, groupReservations, date])
   // 別場次客人用餐時間壓到的桌（淺色）：只管顯示，可不可選仍由 assignableTables 決定
   const overlapTurns = useMemo(() => {
     if (dayMap) return {}
@@ -228,8 +228,10 @@ export default function DaySeatingPanel({
     if (dayMap) {
       const turns = dayTurns[n] || []
       if (turns.length) {
-        const next = turns[(turns.findIndex(t => t.key === activeKey) + 1) % turns.length]
-        return selectItem(allItems.find(i => i.key === next.key), { scroll: true })
+        // 已結團的團體不在清單上，選不了 → 只說明是誰
+        const items = turns.map(t => allItems.find(i => i.key === t.key)).filter(Boolean)
+        if (!items.length) return toast.info(`${n}：${turns.map(t => `${t.timeSlot} ${t.name}`).join('、')} 已離席`)
+        return selectItem(items[(items.findIndex(i => i.key === activeKey) + 1) % items.length], { scroll: true })
       }
       if (showHint) toast.info('先點清單上的客人，再選桌')
       return
@@ -581,7 +583,8 @@ export default function DaySeatingPanel({
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: '#ea580c' }} />散客</span>
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: '#4f46e5' }} />團客</span>
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm border border-slate-300" style={{ background: '#e2e8f0' }} />空桌</span>
-                {Object.keys(overlapTurns).length > 0 && <span data-testid="overlap-legend" className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm border" style={{ background: OVERLAP_STYLE.walkin.fill, borderColor: OVERLAP_STYLE.walkin.stroke }} />{assignMode ? '淺色＝時間重疊' : '淺色＝前場還在用餐'}</span>}
+                {dayMap && Object.values(dayTurns).some(ts => ts.some(t => t.done)) && <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm bg-slate-500" /><s>已離席</s></span>}
+                {Object.keys(overlapTurns).length > 0 && <span data-testid="overlap-legend" className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm border" style={{ background: OVERLAP_STYLE.walkin.fill, borderColor: OVERLAP_STYLE.walkin.stroke }} />{Object.values(overlapTurns).some(ts => ts[0].kind === 'group') && <i className="h-2.5 w-2.5 rounded-sm border" style={{ background: OVERLAP_STYLE.group.fill, borderColor: OVERLAP_STYLE.group.stroke }} />}{assignMode ? '淺色＝時間重疊' : '淺色＝前場還在用餐'}</span>}
                 {assignMode && <span className="inline-flex items-center gap-1 text-emerald-800"><i className="h-2.5 w-2.5 rounded-sm border-2 border-dashed border-lime-600" />可選</span>}
               </div>
             </div>

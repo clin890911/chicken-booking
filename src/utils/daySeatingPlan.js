@@ -101,8 +101,9 @@ export function buildDaySeatingList({ bookings = [], groupReservations = [], dat
 }
 
 // 每張桌當天坐哪些客人（地圖「全天」用；跨場次重疊也從這裡挑）：{ 桌號: [{ key, kind, timeSlot, name, done }] }，依時段排序。
-// done＝已離席（散客已完成／團體該梯已清桌釋出）：全天仍列出，但不算還在用餐。
-export function buildTableDayTurns(list) {
+// done＝已離席（散客已完成／團體該梯已清桌釋出／整團已結團）：全天仍列出，但不算還在用餐。
+// 已結團的團體不在左邊清單（buildDaySeatingList 不列），這裡從 groupReservations 補進來，否則團一結、桌面就像沒人坐過。
+export function buildTableDayTurns(list, { groupReservations = [], date } = {}) {
   const map = {}
   const items = [...(list?.sections || []).flatMap(s => s.items), ...(list?.unscheduled || [])]
   items.forEach(i => {
@@ -111,6 +112,12 @@ export function buildTableDayTurns(list) {
       done: i.kind === 'group' ? !!i.batch?.releasedAt : i.booking?.status === 'completed',
     }
     new Set(i.tables).forEach(n => { (map[n] ||= []).push(turn) })
+  })
+  ;(groupReservations || []).filter(g => g && g.date === date && g.status === 'completed').forEach(g => {
+    (g.batches || []).forEach((bt, i) => {
+      const turn = { key: `g:${g.id}:${bt.id || i}`, kind: 'group', timeSlot: bt.timeSlot || '', name: g.agencyName || '團體', done: true }
+      new Set((bt.tableNumbers || []).map(String)).forEach(n => { (map[n] ||= []).push(turn) })
+    })
   })
   Object.values(map).forEach(turns => turns.sort((a, b) => String(a.timeSlot).localeCompare(String(b.timeSlot))))
   return map

@@ -88,13 +88,21 @@ const TURN_FILL = { walkin: '#c2410c', group: '#3730a3', done: '#64748b' }
 
 const turnsText = (turns) => (turns || []).map(t => `${t.timeSlot} ${t.name}${t.done ? '（已離席）' : ''}`).join('、')
 
-// 一行字在桌寬內能用多大（中文字寬≈1 個字級、數字冒號≈0.58）；最小 9.5，再放不下就截字
-const MIN_TURN_FONT = 9.5
+// 一行字在桌寬內能用多大（中文字寬≈1 個字級、數字冒號≈0.58）；最小 9，再放不下就截字
+const MIN_TURN_FONT = 9
 const emOf = (text) => [...text].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 0.58 : 1), 0)
 function fitText(text, w, max) {
   let t = text
   while (t.length > 1 && emOf(t) * MIN_TURN_FONT > w) t = t.slice(0, -1)
   return { text: t, size: Math.min(max, w / emOf(t)) }
+}
+
+// 文字永遠水平，桌子轉了以後能放字的寬高：0／180 度照原樣、90／270 度對調、斜的取短邊（保守，不擠出桌框）
+function uprightBox(w, h, rot) {
+  if (rot % 180 === 0) return { w, h }
+  if (rot % 90 === 0) return { w: h, h: w }
+  const side = Math.min(w, h)
+  return { w: side, h: side }
 }
 
 // 統一佔用視圖的「時間＋姓名」桌面（全天／前場還在用餐共用）：桌號與人數擠成一行，空間讓給客人。
@@ -294,7 +302,7 @@ function TableShape({
         {zoneDot}
         {isSelected && <g transform={textTransform}><SelectedBadge x={x} y={y} w={w} h={h} rot={rot} /></g>}
         <g transform={textTransform}>
-          {occTurns?.length ? <TurnsFace number={number} capacity={capacity} turns={occTurns} chips={occState === 'day'} cx={cx} cy={cy} w={rot % 180 ? h : w} h={rot % 180 ? w : h} color={O.text} /> : <>
+          {occTurns?.length ? <TurnsFace number={number} capacity={capacity} turns={occTurns} chips={occState === 'day'} cx={cx} cy={cy} {...uprightBox(w, h, rot)} color={O.text} /> : <>
           <text x={cx} y={y + (small ? 24 : 26)} fontSize={small ? 19 : 21} fontWeight={900} fill={O.text} textAnchor="middle" pointerEvents="none">{number}</text>
           <text x={cx} y={y + (small ? 40 : 41)} fontSize={small ? 12 : 13} fontWeight={700} fill={O.text} opacity={0.95} textAnchor="middle" pointerEvents="none">{capacity}人</text>
           </>}

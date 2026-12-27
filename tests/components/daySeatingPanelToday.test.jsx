@@ -349,6 +349,16 @@ describe('不自動帶客人、不給建議桌（店主 2026-11-03）', () => {
     expect(mapProps.scopedHighlightTables).toEqual(['105'])
   })
 
+  it('全天地圖：已結團的桌點下去說明已離席，不選人也不出錯', () => {
+    setup({ tables: [TABLE('105')], bookings: [BK('B1', '午客', FUTURE, '12:00')] })
+    ctx.groupReservations = [{ id: 'G1', date: FUTURE, status: 'completed', agencyName: '山水', batches: [{ id: 'b', timeSlot: '11:00', tableNumbers: ['105'] }] }]
+    mount({ date: FUTURE })
+    expect(container.textContent).toContain('已離席')
+    clickTable('105')
+    expect(toast.info).toHaveBeenCalledWith('105：11:00 山水 已離席')
+    expect(container.querySelector('[data-key][aria-pressed="true"]')).toBeNull()
+  })
+
   it('換日回到「全天」；受控模式（seatingId／onSeatingChange）也能用，場次 id 仍由外部保存', () => {
     threeBookings()
     const onSeatingChange = vi.fn()

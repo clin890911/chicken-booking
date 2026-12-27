@@ -64,6 +64,18 @@ describe('TableShape 渲染', () => {
     expect(() => wrapSvg(<TableShape table={baseTable({ w: 40, h: 30, rotation: 90 })} occState="day" occTurns={turns} onClick={() => {}} />)).not.toThrow()
   })
 
+  it('4 人桌多組：四字姓名不切字；斜放的桌內容不超出短邊', () => {
+    const t = (key, timeSlot, name) => ({ key, kind: 'walkin', timeSlot, name, done: false })
+    const html = wrapSvg(<TableShape table={baseTable({ w: 80, h: 75 })} occState="day" occTurns={[t('a', '12:00', '歐陽小姐'), t('b', '18:00', '歐陽小姐')]} onClick={() => {}} />)
+    expect(html).toContain('>12:00 歐陽小姐<')
+    const six = Array.from({ length: 6 }, (_, i) => t(`k${i}`, `1${i}:00`, '王小姐'))
+    const tilted = wrapSvg(<TableShape table={baseTable({ x: 0, y: 0, w: 160, h: 75, rotation: 15 })} occState="day" occTurns={six} onClick={() => {}} />)
+    const face = tilted.slice(tilted.indexOf('data-turns-face'))
+    const bottoms = [...face.matchAll(/<rect x="[^"]+" y="([\d.]+)" width="[^"]+" height="([\d.]+)"/g)].map(m => +m[1] + +m[2])
+    expect(bottoms.length).toBeGreaterThan(0)
+    expect(Math.max(...bottoms)).toBeLessThanOrEqual(75)
+  })
+
   it('前場還在用餐：淺橘底＋「12:00 陳小姐」；團體用淺靛', () => {
     const turn = { key: 'a', kind: 'walkin', timeSlot: '12:00', name: '陳小姐', done: false }
     const html = wrapSvg(<TableShape table={baseTable()} occState="overlap" occTurns={[turn]} onClick={() => {}} />)

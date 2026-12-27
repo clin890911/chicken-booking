@@ -81,6 +81,13 @@ describe('全天地圖與跨場次重疊（店主 2026-12-27：12:00 的桌在�
     expect(turns['105'].map(t => [t.name, t.done])).toEqual([['早客', true], ['顏小姐', false]])
     expect(turns['102'][0].done).toBe(true)
   })
+  it('已結團的團體：清單不列，但每桌仍列出並標已離席；別天、取消的不算', () => {
+    const done = { id: 'G9', date: DATE, status: 'completed', agencyName: '結束團', batches: [{ id: 'b', timeSlot: '11:00', tableNumbers: ['107'] }] }
+    const all = [done, { ...done, id: 'G8', date: '2026-11-03' }, { ...done, id: 'G7', status: 'cancelled' }]
+    const got = buildTableDayTurns(buildDaySeatingList({ groupReservations: all, date: DATE, settings: SETTINGS }), { groupReservations: all, date: DATE })
+    expect(got['107'].map(t => [t.key, t.name, t.done])).toEqual([['g:G9:b', '結束團', true]])
+    expect(overlappingTurns({ turns: got, seating: seat('lunch2') }, SETTINGS)).toEqual({})
+  })
   it('看第二批：12:00 的桌算還在用餐；已離席、已清桌的團、晚餐、本場次已佔的桌都不算', () => {
     expect(names(overlap())).toEqual({ 201: ['陳小姐'], 202: ['陳小姐'], 101: ['山水'] })
   })
