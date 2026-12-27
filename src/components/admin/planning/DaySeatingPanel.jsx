@@ -5,6 +5,7 @@ import {
   Pencil, Plus, Lock, History,
 } from 'lucide-react'
 import FloorMap from '../floormap/FloorMap'
+import { OVERLAP_STYLE } from '../floormap/statusColors'
 import SegmentedControl from '../../ui/SegmentedControl'
 import { useBooking } from '../../../contexts/BookingContext'
 import { useAuth } from '../../../contexts/AuthContext'
@@ -13,10 +14,10 @@ import { useToast } from '../../ui/Toast'
 import { scrollContentTo } from '../../../utils/phoneLayout'
 import { seatingPerms } from '../../../utils/seatingPerms'
 import { dayLabel, seatingForSlot, todayStr } from '../../../utils/timeSlots'
-import { resolveSlotOccupancy, isSeatingClosed, isDayClosedForClosures, lockKindFor } from '../../../utils/capacity'
+import { resolveSlotOccupancy, isSeatingClosed, isDayClosedForClosures, lockKindFor, assignmentWindow } from '../../../utils/capacity'
 import { formatPhone } from '../../../utils/phoneFormat'
 import {
-  buildDaySeatingList, sectionSummaryText, defaultSeatingId,
+  buildDaySeatingList, buildTableDayTurns, overlappingTurns, sectionSummaryText, defaultSeatingId,
   assignableTables, pickTableError, evaluatePick, heldTableNumbers, undoUnassignBlocker, EDITABLE_STATUSES,
 } from '../../../utils/daySeatingPlan'
 import { useBookingActions } from '../../booking/useBookingActions'
@@ -25,7 +26,8 @@ import BookingDetailSheet from '../../booking/BookingDetailSheet'
 
 // 當日排位：點日期就看到「當天全部訂位」＋同畫面排桌（Barry 2026-10-30：「按入日期後直接展開當天所有的訂位，並且可以排位子」）。
 //   左：當天訂位（散客＋團體），依場次分組、組內依時段；每筆標未配桌／已配桌（桌號）／已到。
-//   右：該場次桌況圖（散客暖色、團客冷色）。
+//   右：桌況圖（散客暖色、團客冷色）。清單選「全天」＝每桌逐行列出當天所有客人；選場次＝該場次桌況，
+//       前一場還在用餐的桌畫淺色並寫「12:00 陳小姐」（店主 2026-12-27：12:00 的桌在第二批被畫成空桌）。
 // 配桌完全由店員決定（店主 Barry 2026-11-03：「連自動帶客人也拿掉」；預先配桌功能保留，只拿掉系統先做的動作）：
 //   進來／換日／換場次都不選任何客人、沒有排位橫幅、不給建議桌；店員先點清單上的客人，再點地圖上框起來的空桌，按確認。
 //   場次預設（defaultSeatingId）只是導覽——帶到有未配桌的場次，不選人。點未配桌客人時地圖不切樓層；
@@ -183,6 +185,16 @@ export default function DaySeatingPanel({
     [tables, bookings, groupReservations, date, seating, settings],
   )
   const mapByTable = assign ? assign.byTable : occupancy.byTable
+  // 地圖「全天」：清單列全天、又不是正在排位 → 每桌列出當天所有客人。排位中一律看這位客人的場次（才知道哪張能選）。
+  const dayMap = allDay && !assignMode
+  const dayTurns = useMemo(() => buildTableDayTurns(list), [list])
+  // 別場次客人用餐時間壓到的桌（淺色）：只管顯示，可不可選仍由 assignableTables 決定
+  const overlapTurns = useMemo(() => {
+    if (dayMap) return {}
+    const window = assignMode ? assignmentWindow({ mode: assignKind, timeSlot: activeBooking.timeSlot, date }, settings) : null
+    return overlappingTurns({ turns: dayTurns, byTable: mapByTable, seating: assignMode ? activeSeating : seating, window, excludeKey: assignMode ? activeKey : null }, settings)
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [dayMap, assignMode, assignKind, activeBooking, activeKey, date, dayTurns, mapByTable, activeSeating, seating, settings, clock])
 
   const evalPick = assignMode ? evaluatePick({ booking: activeBooking, picked, free, tables, date, settings }) : null
 
@@ -199,7 +211,10 @@ export default function DaySeatingPanel({
         // 常駐紅字：撞桌時點名佔用者，直到改選別桌才清掉（toast 一閃即逝）
         const occ = mapByTable[n]
         const who = occ?.kind === 'walkin' ? occ.booking?.name : occ?.kind === 'group' ? (occ.group?.agencyName || occ.group?.name) : ''
-        setPickErr(who ? `這桌 ${activeBooking?.timeSlot || ''} 已有${who}，請選別桌` : '這桌現在不能選（原因見提示），請選別桌')
+        const clash = !occ && overlapTurns[n]?.[0]
+        setPickErr(who ? `這桌 ${activeBooking?.timeSlot || ''} 已有${who}，請選別桌`
+          : clash ? `這桌和 ${clash.timeSlot} ${clash.name} 的用餐時間重疊，請選別桌`
+          : '這桌現在不能選（原因見提示），請選別桌')
         return toast.error(err)
       }
       setPickErr('')
@@ -209,6 +224,19 @@ export default function DaySeatingPanel({
       }
       return setPicked(prev => [...prev, n])
     }
+    // 全天地圖：點桌＝選中這桌的客人；同桌多組就輪流選下一組
+    if (dayMap) {
+      const turns = dayTurns[n] || []
+      if (turns.length) {
+        const next = turns[(turns.findIndex(t => t.key === activeKey) + 1) % turns.length]
+        return selectItem(allItems.find(i => i.key === next.key), { scroll: true })
+      }
+      if (showHint) toast.info('先點清單上的客人，再選桌')
+      return
+    }
+    // 淺色桌（前一場還在用餐）：只說明是誰，不跳場次
+    const still = overlapTurns[n]?.[0]
+    if (still) return toast.info(`${n}：${still.timeSlot} ${still.name} 可能還在用餐`)
     // 非排位中：點桌＝選中坐在這桌的那筆
     const occ = mapByTable[n]
     if (occ?.kind === 'walkin') return selectItem(allItems.find(i => i.key === `b:${occ.booking.id}`), { scroll: true })
@@ -546,13 +574,14 @@ export default function DaySeatingPanel({
             <div className="flex items-center justify-between gap-2 mb-1 flex-wrap">
               <div className="flex items-center gap-2 flex-wrap">
                 <SegmentedControl options={[{ key: '1F', label: '1F' }, { key: '2F', label: '2F' }]} value={floor} onChange={setFloor} ariaLabel="樓層" />
-                {/* 全天清單時地圖仍是某一場次的桌況：標明是哪一場（選了客人會跟著切到他的場次） */}
-                {allDay && <span data-testid="map-seating-label" className="text-xs font-bold text-chicken-brown/75 whitespace-nowrap">桌況：{seating.name}</span>}
+                {/* 全天清單時標明地圖在看什麼：平常＝全天（每桌列出所有客人）；排位中＝這位客人的場次 */}
+                {allDay && <span data-testid="map-seating-label" className="text-xs font-bold text-chicken-brown/75 whitespace-nowrap">桌況：{dayMap ? '全天' : seating.name}</span>}
               </div>
               <div className="flex items-center gap-3 text-xs font-semibold text-chicken-brown/70 flex-wrap">
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: '#ea580c' }} />散客</span>
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm" style={{ background: '#4f46e5' }} />團客</span>
                 <span className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm border border-slate-300" style={{ background: '#e2e8f0' }} />空桌</span>
+                {Object.keys(overlapTurns).length > 0 && <span data-testid="overlap-legend" className="inline-flex items-center gap-1"><i className="h-2.5 w-2.5 rounded-sm border" style={{ background: OVERLAP_STYLE.walkin.fill, borderColor: OVERLAP_STYLE.walkin.stroke }} />{assignMode ? '淺色＝時間重疊' : '淺色＝前場還在用餐'}</span>}
                 {assignMode && <span className="inline-flex items-center gap-1 text-emerald-800"><i className="h-2.5 w-2.5 rounded-sm border-2 border-dashed border-lime-600" />可選</span>}
               </div>
             </div>
@@ -565,6 +594,8 @@ export default function DaySeatingPanel({
                 onSelectTable={handleTableClick}
                 scopedMode
                 scopedByTable={mapByTable}
+                scopedOverlapTurns={overlapTurns}
+                scopedDayTurns={dayMap ? dayTurns : null}
                 scopedClosed={dayClosed}
                 scopedHighlightTables={assignMode ? free : []}
                 scopedFocusTables={focusTables}

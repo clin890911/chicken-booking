@@ -100,6 +100,45 @@ export function buildDaySeatingList({ bookings = [], groupReservations = [], dat
   return { sections, unscheduled: sortItems(unscheduled) }
 }
 
+// 每張桌當天坐哪些客人（地圖「全天」用；跨場次重疊也從這裡挑）：{ 桌號: [{ key, kind, timeSlot, name, done }] }，依時段排序。
+// done＝已離席（散客已完成／團體該梯已清桌釋出）：全天仍列出，但不算還在用餐。
+export function buildTableDayTurns(list) {
+  const map = {}
+  const items = [...(list?.sections || []).flatMap(s => s.items), ...(list?.unscheduled || [])]
+  items.forEach(i => {
+    const turn = {
+      key: i.key, kind: i.kind, timeSlot: i.timeSlot, name: i.name,
+      done: i.kind === 'group' ? !!i.batch?.releasedAt : i.booking?.status === 'completed',
+    }
+    new Set(i.tables).forEach(n => { (map[n] ||= []).push(turn) })
+  })
+  Object.values(map).forEach(turns => turns.sort((a, b) => String(a.timeSlot).localeCompare(String(b.timeSlot))))
+  return map
+}
+
+// 這場次沒人坐、但別場次的客人用餐時間會壓到的桌（地圖畫淺色，不再像空桌）：{ 桌號: turn[] }
+//   看場次（不給 window）：開場時還沒吃完的前場客人（12:00 入座、第二批 12:30 開始）。
+//   排位中（給 window＝assignmentWindow 的佔用區間）：前後場都算，正好說明為什麼這桌不能選。
+// 佔用長度一律 occupancyMinutes（用餐＋清桌），與可選桌判斷同一口徑；只管顯示，不影響可不可選。
+export function overlappingTurns({ turns = {}, byTable = {}, seating, window = null, excludeKey = null } = {}, settings = {}) {
+  if (!seating) return {}
+  const occ = occupancyMinutes(settings)
+  const start = toMinutes(seating.start)
+  const span = window || { start, end: start + 1 }
+  const out = {}
+  Object.entries(turns).forEach(([n, list]) => {
+    if (byTable[n]) return
+    const hit = list.filter(t => {
+      if (t.done || !t.timeSlot || t.key === excludeKey) return false
+      const at = toMinutes(t.timeSlot)
+      if (!window && at >= start) return false
+      return rangesOverlap(at, at + occ, span.start, span.end - span.start)
+    })
+    if (hit.length) out[n] = hit
+  })
+  return out
+}
+
 // 一行摘要：「午餐第一批 6 組・未配桌 3」
 export function sectionSummaryText(section) {
   if (!section) return ''

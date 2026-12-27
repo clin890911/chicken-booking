@@ -237,6 +237,8 @@ export default function FloorMap({
   preassignTables = {},     // 今日即時圖疊加：{ 桌號: { timeSlot } } 空桌已被今日訂位預先配走（📌 標籤）
   scopedMode = false,       // 統一佔用視圖（日期+場次）：散客暖色 / 團客冷色 / 空桌淺色
   scopedByTable = {},       // 統一佔用視圖：{ 桌號: { kind:'walkin'|'group', booking?|group?+batch? } }
+  scopedOverlapTurns = {},  // 統一佔用視圖：本場次空著、但別場次客人用餐時間壓到的桌 { 桌號: turn[] } → 淺色
+  scopedDayTurns = null,    // 統一佔用視圖「全天」：{ 桌號: turn[] } 每桌列出當天所有客人；給了就不看 scopedByTable
   scopedClosed = false,     // 統一佔用視圖：此日期/場次已關閉 → 整圖淡化
   scopedHighlightTables = [], // 統一佔用視圖：預先配桌模式中、可選的空桌（高亮）
   scopedFocusTables = [],   // 統一佔用視圖：時間軸點團 → 白圈脈動標示該團座位
@@ -456,8 +458,9 @@ export default function FloorMap({
       {floorTables.map(t => {
         // 統一佔用視圖（日期+場次）：散客暖色 / 團客冷色 / 空桌淺色；不吃今日即時狀態。
         if (scopedMode) {
-          const occ = scopedByTable[t.number]
-          const occState = occ ? occ.kind : 'free'
+          const occ = scopedDayTurns ? null : scopedByTable[t.number]
+          const occTurns = scopedDayTurns ? scopedDayTurns[t.number] : occ ? null : scopedOverlapTurns[t.number]
+          const occState = occ ? occ.kind : occTurns?.length ? (scopedDayTurns ? 'day' : 'overlap') : 'free'
           const occLabel = occ?.kind === 'walkin' ? (occ.booking?.name || '散客')
             : occ?.kind === 'group' ? (occ.group?.agencyName || '團體')
             : ''
@@ -470,6 +473,7 @@ export default function FloorMap({
               isSelected={selectedTableNumber === t.number}
               occState={occState}
               occLabel={occLabel}
+              occTurns={occTurns}
               occHighlight={scopedHighlightTables.includes(t.number)}
               occDimmed={scopedClosed}
               focusRing={scopedFocusTables.includes(t.number)}
