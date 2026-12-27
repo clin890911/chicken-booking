@@ -276,7 +276,7 @@ describe('不自動帶客人、不給建議桌（店主 2026-11-03）', () => {
     noSuggest()
   })
 
-  it('進來預設「全天」：全部場次的訂位分段列出；地圖先用有未配桌的場次（晚餐），並標明桌況場次，仍不選人', () => {
+  it('進來預設「全天」：全部場次的訂位分段列出；地圖也是全天，仍不選人', () => {
     setup({
       tables: [TABLE('105')],
       bookings: [BK('B1', '午客', FUTURE, '12:00', { assignedTableId: '105' }), BK('B3', '晚客', FUTURE, '18:00')],
@@ -287,7 +287,8 @@ describe('不自動帶客人、不給建議桌（店主 2026-11-03）', () => {
     expect(container.querySelector('[data-testid="day-seating-section-lunch"]')).toBeTruthy()
     expect(container.querySelector('[data-testid="day-seating-section-dinner"]')).toBeTruthy()
     expect(container.querySelector('[data-testid="day-seating-summary"]').textContent).toContain('全天 2 組・未配桌 1')
-    expect(container.querySelector('[data-testid="map-seating-label"]').textContent).toBe('桌況：晚餐')
+    expect(container.querySelector('[data-testid="map-seating-label"]').textContent).toBe('桌況：全天')
+    expect(mapProps.scopedDayTurns['105'].map(t => t.name)).toEqual(['午客'])
     expect(container.querySelectorAll('[data-key][aria-pressed="true"]')).toHaveLength(0)
     expect(banner()).toBeNull()
     expect(hint()).toBeTruthy()
@@ -296,6 +297,8 @@ describe('不自動帶客人、不給建議桌（店主 2026-11-03）', () => {
     expect(rowOf('午客')).toBeTruthy()
     expect(rowOf('晚客')).toBeUndefined()
     expect(container.querySelector('[data-testid="map-seating-label"]')).toBeNull()
+    expect(mapProps.scopedDayTurns).toBeNull()
+    expect(mapProps.scopedByTable['105'].booking.name).toBe('午客')
     expect(hint()).toBeNull()
     // 再點「全天」恢復全天清單
     act(() => { btns().find(b => b.textContent.trim().startsWith('全天')).click() })
@@ -303,13 +306,14 @@ describe('不自動帶客人、不給建議桌（店主 2026-11-03）', () => {
     expect(rowOf('晚客')).toBeTruthy()
   })
 
-  it('全天模式選客人：地圖切到該客人的場次、清單維持全天；排位可完成', () => {
+  it('全天模式選客人：已配桌的留在全天地圖；排位中才切到該客人的場次；排位可完成', () => {
     setup({ tables: [TABLE('105'), TABLE('106')], bookings: [BK('B1', '午客', FUTURE, '12:00'), BK('B3', '晚客', FUTURE, '18:00', { assignedTableId: '106' })] })
     mount({ date: FUTURE })
     const label = () => container.querySelector('[data-testid="map-seating-label"]').textContent
-    expect(label()).toBe('桌況：午餐')
+    expect(label()).toBe('桌況：全天')
     act(() => { rowOf('晚客').click() })
-    expect(label()).toBe('桌況：晚餐')
+    expect(label()).toBe('桌況：全天')
+    expect(mapProps.scopedFocusTables).toEqual(['106'])
     expect(rowOf('午客')).toBeTruthy()
     expect(rowOf('晚客').getAttribute('aria-pressed')).toBe('true')
     act(() => { rowOf('午客').click() })
@@ -318,6 +322,41 @@ describe('不自動帶客人、不給建議桌（店主 2026-11-03）', () => {
     act(() => { btn('確認').click() })
     expect(ctx.preassignBookingTable).toHaveBeenCalledWith('B1', '105')
     expect(rowOf('晚客')).toBeTruthy()
+  })
+
+  it('全天地圖點桌：同桌多組輪流選；選場次時點淺色桌只說明是誰、不跳場次', () => {
+    setup({ tables: [TABLE('105'), TABLE('106')], bookings: [
+      BK('B1', '午客', FUTURE, '12:00', { assignedTableId: '105' }), BK('B2', '晚客', FUTURE, '18:00', { assignedTableId: '105' }),
+      BK('B3', '尾客', FUTURE, '14:00', { assignedTableId: '106' }), BK('B4', '下午', FUTURE, '14:30', {}),
+    ] })
+    ctx.settings.seatings.splice(1, 0, { id: 'tea', name: '下午茶', start: '14:30', end: '17:00' })
+    mount({ date: FUTURE })
+    const on = () => container.querySelector('[data-key][aria-pressed="true"]')?.dataset.key
+    clickTable('105'); expect(on()).toBe('b:B1')
+    clickTable('105'); expect(on()).toBe('b:B2')
+    clickTable('105'); expect(on()).toBe('b:B1')
+    expect(container.querySelector('[data-testid="overlap-legend"]')).toBeNull()
+    act(() => { btns().find(b => b.textContent.trim().startsWith('下午茶')).click() })
+    expect(Object.keys(mapProps.scopedOverlapTurns)).toEqual(['106'])
+    expect(container.querySelector('[data-testid="overlap-legend"]').textContent).toContain('前場還在用餐')
+    clickTable('106')
+    expect(on()).toBeUndefined()
+    expect(toast.info).toHaveBeenCalledWith('106：14:00 尾客 可能還在用餐')
+    // 排位中點淺色桌：說明和誰重疊，選不進去
+    act(() => { rowOf('下午').click() })
+    clickTable('106')
+    expect(container.querySelector('[data-testid="pick-conflict"]').textContent).toContain('14:00 尾客 的用餐時間重疊')
+    expect(mapProps.scopedHighlightTables).toEqual(['105'])
+  })
+
+  it('全天地圖：已結團的桌點下去說明已離席，不選人也不出錯', () => {
+    setup({ tables: [TABLE('105')], bookings: [BK('B1', '午客', FUTURE, '12:00')] })
+    ctx.groupReservations = [{ id: 'G1', date: FUTURE, status: 'completed', agencyName: '山水', batches: [{ id: 'b', timeSlot: '11:00', tableNumbers: ['105'] }] }]
+    mount({ date: FUTURE })
+    expect(container.textContent).toContain('已離席')
+    clickTable('105')
+    expect(toast.info).toHaveBeenCalledWith('105：11:00 山水 已離席')
+    expect(container.querySelector('[data-key][aria-pressed="true"]')).toBeNull()
   })
 
   it('換日回到「全天」；受控模式（seatingId／onSeatingChange）也能用，場次 id 仍由外部保存', () => {

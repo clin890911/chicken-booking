@@ -48,6 +48,42 @@ describe('TableShape 渲染', () => {
     expect(() => wrapSvg(<TableShape table={baseTable({ rotation: 90 })} occState="walkin" occLabel="王" onClick={() => {}} />)).not.toThrow()
     expect(() => wrapSvg(<TableShape table={baseTable({ rotation: 90, isActive: false })} onClick={() => {}} />)).not.toThrow()
   })
+
+  it('全天：每桌逐行列出客人，放不下寫「＋N 組」；讀屏名仍列全部；已離席劃線', () => {
+    const t = (key, timeSlot, name, extra = {}) => ({ key, kind: 'walkin', timeSlot, name, done: false, ...extra })
+    const turns = [t('a', '11:00', '王小姐', { done: true }), t('b', '12:30', '顏小姐'), t('c', '17:00', '山水旅行社', { kind: 'group' }), t('d', '19:00', '林先生')]
+    const full = wrapSvg(<TableShape table={baseTable()} occState="day" occTurns={turns.slice(0, 3)} onClick={() => {}} />)
+    expect(full).toContain('>11:00 王小姐<')
+    expect(full).toContain('line-through')
+    expect(full).toContain('>12:30 顏小姐<')
+    expect(full).toContain('#3730a3')
+    expect(full).not.toContain('＋')
+    const more = wrapSvg(<TableShape table={baseTable()} occState="day" occTurns={turns} onClick={() => {}} />)
+    expect(more).toContain('>＋2 組<')
+    expect(more).toContain('11:00 王小姐（已離席）、12:30 顏小姐、17:00 山水旅行社、19:00 林先生')
+    expect(() => wrapSvg(<TableShape table={baseTable({ w: 40, h: 30, rotation: 90 })} occState="day" occTurns={turns} onClick={() => {}} />)).not.toThrow()
+  })
+
+  it('4 人桌多組：四字姓名不切字；斜放的桌內容不超出短邊', () => {
+    const t = (key, timeSlot, name) => ({ key, kind: 'walkin', timeSlot, name, done: false })
+    const html = wrapSvg(<TableShape table={baseTable({ w: 80, h: 75 })} occState="day" occTurns={[t('a', '12:00', '歐陽小姐'), t('b', '18:00', '歐陽小姐')]} onClick={() => {}} />)
+    expect(html).toContain('>12:00 歐陽小姐<')
+    const six = Array.from({ length: 6 }, (_, i) => t(`k${i}`, `1${i}:00`, '王小姐'))
+    const tilted = wrapSvg(<TableShape table={baseTable({ x: 0, y: 0, w: 160, h: 75, rotation: 15 })} occState="day" occTurns={six} onClick={() => {}} />)
+    const face = tilted.slice(tilted.indexOf('data-turns-face'))
+    const bottoms = [...face.matchAll(/<rect x="[^"]+" y="([\d.]+)" width="[^"]+" height="([\d.]+)"/g)].map(m => +m[1] + +m[2])
+    expect(bottoms.length).toBeGreaterThan(0)
+    expect(Math.max(...bottoms)).toBeLessThanOrEqual(75)
+  })
+
+  it('前場還在用餐：淺橘底＋「12:00 陳小姐」；團體用淺靛', () => {
+    const turn = { key: 'a', kind: 'walkin', timeSlot: '12:00', name: '陳小姐', done: false }
+    const html = wrapSvg(<TableShape table={baseTable()} occState="overlap" occTurns={[turn]} onClick={() => {}} />)
+    expect(html).toContain('#fed7aa')
+    expect(html).toContain('>12:00<')
+    expect(html).toContain('>陳小姐<')
+    expect(wrapSvg(<TableShape table={baseTable()} occState="overlap" occTurns={[{ ...turn, kind: 'group' }]} onClick={() => {}} />)).toContain('#c7d2fe')
+  })
 })
 
 describe('FloorMap 渲染', () => {

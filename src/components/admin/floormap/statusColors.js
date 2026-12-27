@@ -81,6 +81,12 @@ export const SELECTION_STYLE = {
   highlight:    { stroke: '#9eb63a', strokeWidth: 3, strokeDash: '4 2' },
 }
 
+// 別場次客人用餐時間重疊的桌：同色系的淺色（散客淺橘、團客淺靛），一眼跟空桌（灰）、本場次佔用（實色）分開
+export const OVERLAP_STYLE = {
+  walkin: { fill: '#fed7aa', stroke: '#ea580c', text: '#7c2d12' },
+  group:  { fill: '#c7d2fe', stroke: '#4f46e5', text: '#312e81' },
+}
+
 // 鍵盤焦點環：只在 :focus-visible（鍵盤操作）出現，畫在桌外圈的獨立 rect 上，不蓋選中樣式的邊框。
 export const FOCUS_RING = { color: '#111827', width: 3, dash: '5 3', gap: 6 }
 

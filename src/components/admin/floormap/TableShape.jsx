@@ -17,7 +17,7 @@
 //   - 字級啟發式改用 min(w,h)：自由縮放後 h 不再恆為 75。
 import { memo } from 'react'
 import { seatedMinutes, seatedElapsedLabel, stageOf } from '../../../utils/diningStage'
-import { STATUS_COLOR, GROUP_HOLD_COLOR, PREASSIGN_COLOR, DINING_STAGE_FILL, SELECTION_STYLE, FOCUS_RING, COMBO_STYLE } from './statusColors'
+import { STATUS_COLOR, GROUP_HOLD_COLOR, PREASSIGN_COLOR, DINING_STAGE_FILL, SELECTION_STYLE, FOCUS_RING, COMBO_STYLE, OVERLAP_STYLE } from './statusColors'
 import { Check, TriangleAlert } from 'lucide-react'
 
 // 超時桌的邊框色（現場圖與圖例「超時」同一個色，圖例從這裡取）
@@ -84,6 +84,67 @@ function ComboTag({ label, cx, y }) {
   )
 }
 
+const TURN_FILL = { walkin: '#c2410c', group: '#3730a3', done: '#64748b' }
+
+const turnsText = (turns) => (turns || []).map(t => `${t.timeSlot} ${t.name}${t.done ? '（已離席）' : ''}`).join('、')
+
+// 一行字在桌寬內能用多大（中文字寬≈1 個字級、數字冒號≈0.58）；最小 9，再放不下就截字
+const MIN_TURN_FONT = 9
+const emOf = (text) => [...text].reduce((n, c) => n + (c.charCodeAt(0) < 128 ? 0.58 : 1), 0)
+function fitText(text, w, max) {
+  let t = text
+  while (t.length > 1 && emOf(t) * MIN_TURN_FONT > w) t = t.slice(0, -1)
+  return { text: t, size: Math.min(max, w / emOf(t)) }
+}
+
+// 文字永遠水平，桌子轉了以後能放字的寬高：0／180 度照原樣、90／270 度對調、斜的取短邊（保守，不擠出桌框）
+function uprightBox(w, h, rot) {
+  if (rot % 180 === 0) return { w, h }
+  if (rot % 90 === 0) return { w: h, h: w }
+  const side = Math.min(w, h)
+  return { w: side, h: side }
+}
+
+// 統一佔用視圖的「時間＋姓名」桌面（全天／前場還在用餐共用）：桌號與人數擠成一行，空間讓給客人。
+//   一組＝時間、姓名各一行放大；多組＝逐行「12:00 陳小姐」；放不下時最後一行寫「＋N 組」（讀屏名仍列全部）。
+//   chips＝每組一塊底色（全天：散客橘、團客靛、已離席灰＋劃線）；false＝直接寫在桌色上（淺色桌）。
+function TurnsFace({ number, capacity, turns, cx, cy, w, h, color, chips }) {
+  const HEAD = 23
+  const MIN_LINE = 13
+  const top = cy - h / 2 + HEAD
+  const room = h - HEAD - 2.5
+  const rows = Math.max(1, Math.floor(room / MIN_LINE))
+  const single = turns.length === 1 && rows >= 2
+  const shown = single || turns.length <= rows ? turns : turns.slice(0, rows - 1)
+  const rest = turns.length - shown.length
+  const blocks = [
+    ...shown.map(t => ({ key: t.key, texts: single ? [t.timeSlot, String(t.name || '')] : [`${t.timeSlot} ${t.name || ''}`], fill: t.done ? TURN_FILL.done : TURN_FILL[t.kind], done: t.done })),
+    ...(rest ? [{ key: 'rest', texts: [`＋${rest} 組`], fill: TURN_FILL.done }] : []),
+  ]
+  const blockH = Math.min(single ? 44 : 20, room / blocks.length)
+  const lineH = single ? blockH / 2 : blockH
+  return (
+    <g pointerEvents="none" data-turns-face={number}>
+      <text x={cx} y={top - 6} textAnchor="middle" fill={color}>
+        <tspan fontSize={16} fontWeight={900}>{number}</tspan>
+        <tspan fontSize={10.5} fontWeight={700} dx={4}>{capacity}人</tspan>
+      </text>
+      {blocks.map((b, i) => (
+        <g key={b.key}>
+          {chips && <rect x={cx - w / 2 + 2.5} y={top + i * blockH} width={w - 5} height={blockH - 1.5} rx={3} fill={b.fill} />}
+          {b.texts.map((raw, r) => {
+            const { text, size } = fitText(raw, w - 9, Math.min(17, lineH - 2.5))
+            return (
+              <text key={r} x={cx} y={top + i * blockH + (r + 0.5) * lineH - 0.75 + size * 0.36} fontSize={Math.round(size * 10) / 10} fontWeight={800}
+                    fill={chips ? '#ffffff' : color} textAnchor="middle" textDecoration={b.done ? 'line-through' : undefined}>{text}</text>
+            )
+          })}
+        </g>
+      ))}
+    </g>
+  )
+}
+
 // React.memo（見檔尾）：FloorMap 一層 50+ 張桌，任何一張桌變動都會讓 FloorMap 重繪；
 // memo 後 props 沒變的桌直接跳過（FloorMap 端已保證 onClick / table / settings 參考穩定）。
 function TableShape({
@@ -101,6 +162,7 @@ function TableShape({
   occState = null,             // 統一佔用視圖（日期+場次）：'walkin'(暖) | 'group'(冷) | 'free'(淺)
   occLabel = '',               // 統一佔用視圖：佔用者顯示名（散客姓名 / 團客旅行社）
   occSub = '',                 // 統一佔用視圖：次要說明（人數·時段 / 梯次·時段）
+  occTurns = null,             // 統一佔用視圖：'day'＝當天所有客人；'overlap'＝別場次時間重疊的客人 [{ key, kind, timeSlot, name, done }]
   occHighlight = false,        // 統一佔用視圖：預先配桌模式中、可選的空桌高亮
   occDimmed = false,           // 統一佔用視圖：場次已關閉時整體淡化
   focusRing = false,           // 統一佔用視圖：時間軸點團 → 白圈脈動標示該團座位
@@ -117,7 +179,7 @@ function TableShape({
   const { x, y, w, h, capacity, status, isActive, number } = table
   const stateLabel = presentation?.statusLabel || (!isActive ? '已停用' : outNote ||
     (planState ? ({ selected: '已選', blocked: '已被佔', available: '可選' }[planState]) :
-    occState ? ({ free: '可選', walkin: '散客占用', group: '團體占用' }[occState]) :
+    occState ? ({ free: '可選', walkin: '散客占用', group: '團體占用', day: `當天 ${turnsText(occTurns)}`, overlap: `別場次用餐時間重疊 ${turnsText(occTurns)}` }[occState]) :
     groupHoldLabel || preassignLabel || ({ vacant: '可入座', reserved: '已預訂', dining: '用餐中', cleaning: '待清桌', blocked: '臨時不可用' }[status]) || '狀態待確認'))
   const interactive = !!onClick && isActive && (!outNote || outClickable)
   const semantics = {
@@ -217,6 +279,8 @@ function TableShape({
       walkin: { fill: '#ea580c', stroke: '#c2410c', text: '#ffffff' },
       group:  { fill: '#4f46e5', stroke: '#3730a3', text: '#ffffff' },
       free:   { fill: '#e2e8f0', stroke: '#94a3b8', text: '#334155' },
+      day:    { fill: '#ffffff', stroke: '#64748b', text: '#334155' },
+      overlap: OVERLAP_STYLE[occTurns?.[0]?.kind] || OVERLAP_STYLE.walkin,
     }[occState] || { fill: '#e2e8f0', stroke: '#94a3b8', text: '#334155' }
     const stroke = isSelected ? SELECTION_STYLE.selected.stroke : occHighlight ? SELECTION_STYLE.highlight.stroke : O.stroke
     const strokeWidth = isSelected ? SELECTION_STYLE.selected.strokeWidth : occHighlight ? SELECTION_STYLE.highlight.strokeWidth : 1.5
@@ -238,10 +302,12 @@ function TableShape({
         {zoneDot}
         {isSelected && <g transform={textTransform}><SelectedBadge x={x} y={y} w={w} h={h} rot={rot} /></g>}
         <g transform={textTransform}>
+          {occTurns?.length ? <TurnsFace number={number} capacity={capacity} turns={occTurns} chips={occState === 'day'} cx={cx} cy={cy} {...uprightBox(w, h, rot)} color={O.text} /> : <>
           <text x={cx} y={y + (small ? 24 : 26)} fontSize={small ? 19 : 21} fontWeight={900} fill={O.text} textAnchor="middle" pointerEvents="none">{number}</text>
           <text x={cx} y={y + (small ? 40 : 41)} fontSize={small ? 12 : 13} fontWeight={700} fill={O.text} opacity={0.95} textAnchor="middle" pointerEvents="none">{capacity}人</text>
+          </>}
           {occLabel && (
-            <text x={cx} y={y + h - 8} fontSize={8.5} fontWeight={700} fill={O.text} textAnchor="middle" pointerEvents="none">
+            <text x={cx} y={y + h - 8} fontSize={12} fontWeight={800} fill={O.text} textAnchor="middle" pointerEvents="none">
               {occLabel.length > 5 ? occLabel.slice(0, 5) : occLabel}
             </text>
           )}

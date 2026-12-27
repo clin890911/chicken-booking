@@ -1,5 +1,5 @@
 import {
-  buildDaySeatingList, sectionSummaryText, defaultSeatingId,
+  buildDaySeatingList, buildTableDayTurns, overlappingTurns, sectionSummaryText, defaultSeatingId,
   assignableTables, pickTableError, evaluatePick, walkinState, heldTableNumbers, undoUnassignBlocker,
 } from '../../src/utils/daySeatingPlan'
 import { suggestComboFromPool } from '../../src/services/seatingService'
@@ -56,6 +56,52 @@ describe('buildDaySeatingList：當天全部訂位依場次分組', () => {
   })
   it('walkinState：併桌副桌也算已配桌', () => {
     expect(walkinState(B('x', '11:00', 8, { assignedTableId: null, extraTableIds: ['102'] }))).toBe('assigned')
+  })
+})
+
+describe('全天地圖與跨場次重疊（店主 2026-12-27：12:00 的桌在第二批被畫成空桌）', () => {
+  const bookings = [
+    B('陳小姐', '12:00', 17, { assignedTableId: '201', extraTableIds: ['202'] }),
+    B('顏小姐', '12:30', 4, { assignedTableId: '105' }),
+    B('早客', '11:00', 4, { assignedTableId: '105', status: 'completed' }),
+    B('已走', '12:00', 4, { assignedTableId: '106', status: 'completed' }),
+    B('晚客', '18:00', 4, { assignedTableId: '201' }),
+  ]
+  const groups = [{ id: 'G1', date: DATE, status: 'confirmed', agencyName: '山水', batches: [
+    { id: 'b1', timeSlot: '11:30', tableNumbers: ['101'], guests: 6 },
+    { id: 'b2', timeSlot: '11:30', tableNumbers: ['102'], guests: 6, releasedAt: '2026-11-02T04:00:00Z' },
+  ] }]
+  const turns = buildTableDayTurns(buildDaySeatingList({ bookings, groupReservations: groups, date: DATE, settings: SETTINGS }))
+  const overlap = (extra) => overlappingTurns({ turns, seating: seat('lunch2'), byTable: { 105: {} }, ...extra }, SETTINGS)
+  const names = (m) => Object.fromEntries(Object.entries(m).map(([n, ts]) => [n, ts.map(t => t.name)]))
+
+  it('每桌列出當天所有客人，依時段排序；併桌每張都列；已離席標 done', () => {
+    expect(turns['201'].map(t => `${t.timeSlot} ${t.name}`)).toEqual(['12:00 陳小姐', '18:00 晚客'])
+    expect(turns['202'].map(t => t.name)).toEqual(['陳小姐'])
+    expect(turns['105'].map(t => [t.name, t.done])).toEqual([['早客', true], ['顏小姐', false]])
+    expect(turns['102'][0].done).toBe(true)
+  })
+  it('已結團的團體：清單不列，但每桌仍列出並標已離席；別天、取消的不算', () => {
+    const done = { id: 'G9', date: DATE, status: 'completed', agencyName: '結束團', batches: [{ id: 'b', timeSlot: '11:00', tableNumbers: ['107'] }] }
+    const all = [done, { ...done, id: 'G8', date: '2026-11-03' }, { ...done, id: 'G7', status: 'cancelled' }]
+    const got = buildTableDayTurns(buildDaySeatingList({ groupReservations: all, date: DATE, settings: SETTINGS }), { groupReservations: all, date: DATE })
+    expect(got['107'].map(t => [t.key, t.name, t.done])).toEqual([['g:G9:b', '結束團', true]])
+    expect(overlappingTurns({ turns: got, seating: seat('lunch2') }, SETTINGS)).toEqual({})
+  })
+  it('看第二批：12:00 的桌算還在用餐；已離席、已清桌的團、晚餐、本場次已佔的桌都不算', () => {
+    expect(names(overlap())).toEqual({ 201: ['陳小姐'], 202: ['陳小姐'], 101: ['山水'] })
+  })
+  it('只往前看：看第一批時不標第二批的客人；用餐時間早結束就不標', () => {
+    expect(names(overlap({ seating: seat('lunch1'), byTable: {} }))).toEqual({})
+    expect(overlappingTurns({ turns, seating: seat('lunch2') }, { ...SETTINGS, diningDurationMin: 20, cleanupBufferMin: 10 })).toEqual({})
+  })
+  it('排位中：前後場都算，且和可選桌判斷一致（標淺色的一定不能選）；不標自己', () => {
+    const booking = B('新客', '12:00', 2)
+    const { free, byTable } = assignableTables({ tables: TABLES, bookings: [...bookings, booking], groupReservations: groups, date: DATE, seating: seat('lunch1'), settings: SETTINGS, booking })
+    const got = names(overlap({ seating: seat('lunch1'), byTable, window: { start: 720, end: 820 } }))
+    expect(got).toEqual({ 105: ['顏小姐'] })
+    expect(Object.keys(got).filter(n => free.includes(n))).toEqual([])
+    expect(names(overlap({ window: { start: 750, end: 850 }, excludeKey: 'b:陳小姐' }))).toEqual({ 101: ['山水'] })
   })
 })
 

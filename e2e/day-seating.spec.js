@@ -392,3 +392,44 @@ test.describe('手機橫向', () => {
     expect(await content.evaluate(el => el.scrollTop)).toBe(40)
   })
 })
+
+test('全天地圖每桌列出所有客人；第二批把前一批還在用餐的桌畫淺色（店主 2026-12-27）', async ({ page }) => {
+  await page.goto('/login?demo=dayplan') // 先灌假資料、補幾筆同桌多組，再登入
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('chicken_bookings_v1') || '')).toContain('DEMO-01')
+  await page.evaluate((date) => {
+    const key = 'chicken_bookings_v1'
+    const all = JSON.parse(localStorage.getItem(key))
+    const add = (id, timeSlot, name, guests, assignedTableId, extraTableIds = []) => ({ ...all.find(b => b.id === 'DEMO-01'), id, date, timeSlot, name, guests, assignedTableId, extraTableIds })
+    localStorage.setItem(key, JSON.stringify([...all,
+      add('X1', '12:00', '陳小姐', 17, '205', ['206', '207']),
+      add('X2', '18:00', '歐陽小姐', 6, '205'),
+      add('X3', '12:30', '楊承熹', 4, '208'),
+      add('X4', '14:00', '江小姐', 6, '205'),
+      add('X5', '19:30', '李佩儒', 6, '205'),
+    ]))
+  }, D1)
+  await page.goto('/login')
+  await page.getByPlaceholder('your@email.com').fill('berrylin0911@gmail.com')
+  await page.getByRole('button', { name: /模擬登入/ }).click()
+  await openPlanningDay(page, 3)
+  const cell = (n) => page.locator(`[data-table-number="${n}"]`)
+
+  await expect(page.getByTestId('map-seating-label')).toHaveText('桌況：全天')
+  await page.getByRole('button', { name: '2F', exact: true }).click()
+  await expect(cell('205')).toHaveAttribute('aria-label', /12:00 陳小姐、14:00 江小姐、18:00 歐陽小姐、19:30 李佩儒/)
+  await expect(cell('206')).toContainText('12:00陳小姐')
+  await shot(page, 'daymap-all-2f')
+  await cell('206').click()
+  await expect(row(page, '陳小姐')).toHaveAttribute('aria-pressed', 'true')
+  await expect(page.getByTestId('map-seating-label')).toHaveText('桌況：全天')
+  await shot(page, 'daymap-all-selected')
+
+  await page.getByLabel('場次').getByRole('button', { name: /午餐第二批/ }).click()
+  await page.getByRole('button', { name: '2F', exact: true }).click()
+  await expect(cell('206')).toHaveAttribute('aria-label', /別場次用餐時間重疊 12:00 陳小姐/)
+  await expect(cell('208')).toHaveAttribute('aria-label', /散客占用/)
+  await expect(page.getByTestId('overlap-legend')).toBeVisible()
+  await shot(page, 'daymap-lunch2-2f')
+  await page.getByRole('button', { name: '1F', exact: true }).click()
+  await shot(page, 'daymap-lunch2-1f')
+})
