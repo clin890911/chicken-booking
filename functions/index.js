@@ -2068,6 +2068,15 @@ function normalizeStoreSettings(settings = {}) {
     seatings: normalizeSeatingsServer(settings.seatings),
     closures: normalizeClosuresServer(settings.closures),
     closeTime: settings.closeTime || '19:00',
+    // 平日（週一～週五）最後訂位時間（店主需求 2026-12：平日最後訂位到 18:30，週六、日照 closeTime）。
+    // 'HH:MM'＝平日晚於此時段的抵達時段對線上客人關閉（isSlotClosedServer）；''＝不設限；
+    // 雲端沒有這個 key（舊資料）時預設 '18:30'。與前端 utils/weeklyClosures.js normalizeWeekdayLastSlot 同邏輯。
+    // 刻意寫在這裡不抽 helper：多支測試從原始碼只抽 normalizeStoreSettings 這一個函式。
+    weekdayLastSlot: (v => {
+      if (v === undefined || v === null) return '18:30'
+      const m = /^(\d{1,2}):(\d{2})$/.exec(String(v).trim())
+      return m && Number(m[1]) <= 23 && Number(m[2]) <= 59 ? `${String(Number(m[1])).padStart(2, '0')}:${m[2]}` : ''
+    })(settings.weekdayLastSlot),
     slotInterval: Number(settings.slotInterval) || 30,
     maxDaysAhead: Number(settings.maxDaysAhead) || 30,
     diningDurationMin: Number(settings.diningDurationMin) || DEFAULT_DINING_DURATION_MIN,
@@ -2353,6 +2362,7 @@ function publicStoreSettings(settings = {}) {
     lineLoginIssues:readiness.issues.map(issue=>issue.message),
     openTime: settings.openTime,
     closeTime: settings.closeTime,
+    weekdayLastSlot: settings.weekdayLastSlot,
     slotInterval: settings.slotInterval,
     maxDaysAhead: settings.maxDaysAhead,
     ...guestPolicy(),
@@ -2475,10 +2485,15 @@ function effectiveClosedSeatingsServer(c, date) {
   return [...new Set([...explicit, ...weekly])]
 }
 
-// 某日某抵達時段是否已被店家關閉訂位：整天公休 / 該時段被關 / 其所屬場次被關（含每週預設），任一成立即關閉。
+// 某日某抵達時段是否已被店家關閉訂位：整天公休 / 該時段被關 / 其所屬場次被關（含每週預設）/
+// 平日（週一～週五）晚於最後訂位時間 weekdayLastSlot（見 normalizeStoreSettings），任一成立即關閉。
 function isSlotClosedServer(settings = {}, date, timeSlot) {
   const c = settings?.closures || {}
   if (Array.isArray(c.closedDates) && c.closedDates.includes(date)) return true
+  if (settings?.weekdayLastSlot) {
+    const dow = closureDayOfWeekServer(date)
+    if (dow !== null && dow >= 1 && dow <= 5 && toMinutes(timeSlot) > toMinutes(settings.weekdayLastSlot)) return true
+  }
   if (Array.isArray(c.closedSlots?.[date]) && c.closedSlots[date].includes(timeSlot)) return true
   const seating = seatingForSlotServer(settings, timeSlot)
   if (seating && effectiveClosedSeatingsServer(c, date).includes(seating.id)) return true

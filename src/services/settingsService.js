@@ -1,6 +1,7 @@
 import { FIXTURES, DEFAULT_ZONES, DEFAULT_BACKGROUND_IMAGES } from '../data/tables'
 import * as localStore from './localStore'
 import { isDataImageUrl, isSiteAssetUrl } from '../utils/siteAsset'
+import { DEFAULT_WEEKDAY_LAST_SLOT, normalizeWeekdayLastSlot } from '../utils/weeklyClosures'
 
 const STORAGE_KEY = 'chicken_settings_v1'
 
@@ -14,6 +15,8 @@ const DEFAULT = {
     backgroundImages: DEFAULT_BACKGROUND_IMAGES,
   },
   closeTime: '19:00',
+  // 平日（週一～週五）最後訂位時間：晚於此時段只停線上客人（''＝不設限）。★ 與 functions 白名單成對。
+  weekdayLastSlot: DEFAULT_WEEKDAY_LAST_SLOT,
   slotInterval: 30,
   maxDaysAhead: 30,
   diningDurationMin: 90,
@@ -172,6 +175,7 @@ function withDefaults(value = {}) {
           .map(s => ({ id: String(s.id), name: String(s.name || ''), start: String(s.start), end: String(s.end) }))
       : [],
     closures: normalizeClosures(merged.closures),
+    weekdayLastSlot: normalizeWeekdayLastSlot(merged.weekdayLastSlot),
     diningDurationMin: Number(merged.diningDurationMin) || DEFAULT.diningDurationMin,
     cleanupBufferMin: Number(merged.cleanupBufferMin) || DEFAULT.cleanupBufferMin,
     autoReleaseEnabled: merged.autoReleaseEnabled !== false,

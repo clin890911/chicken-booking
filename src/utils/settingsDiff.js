@@ -8,6 +8,7 @@ import { mergeClosures, sameClosures } from './closuresMerge'
 const LABELS = {
   openTime: '營業開始時間',
   closeTime: '營業結束時間',
+  weekdayLastSlot: '平日最後訂位時間',
   slotInterval: '時段間隔',
   maxDaysAhead: '可預訂天數',
   diningDurationMin: '用餐時間',

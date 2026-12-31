@@ -14,6 +14,7 @@ const DEFAULT = {
     backgroundImages: { '1F': null, '2F': null },
   },
   closeTime: '19:00',
+  weekdayLastSlot: '18:30',
   slotInterval: 30,
   maxDaysAhead: 30,
   diningDurationMin: 90,

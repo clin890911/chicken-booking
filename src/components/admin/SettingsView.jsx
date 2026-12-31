@@ -669,6 +669,20 @@ export default function SettingsView({ onOpenCustomer }) {
             <Input label="結束時間" type="time" value={form.closeTime} onChange={e => setForm(f => ({ ...f, closeTime: e.target.value }))} />
           </div>
           <div>
+            <span className="label !mb-0">平日（週一～週五）最後訂位</span>
+            <Select
+              className="mt-2"
+              value={form.weekdayLastSlot || ''}
+              onChange={e => setForm(f => ({ ...f, weekdayLastSlot: e.target.value }))}
+              options={[
+                { value: '', label: '不另外限制（同結束時間）' },
+                ...generateTimeSlots(form.openTime || '11:00', form.closeTime || '19:00', Number(form.slotInterval) || 30)
+                  .map(t => ({ value: t, label: t })),
+              ]}
+            />
+            <p className="mt-1 text-xs text-chicken-brown/60">晚於這個時間的時段，平日只停線上客人訂位；週六、日照結束時間。店員後台仍可手動建立。</p>
+          </div>
+          <div>
             <div className="flex items-center justify-between">
               <span className="label !mb-0">時段間隔</span>
               <DefaultBadge current={Number(form.slotInterval)} fallback={SETTINGS_DEFAULTS.slotInterval} unit="分" />

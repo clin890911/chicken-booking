@@ -12,6 +12,7 @@ import { bookingOccupancyLabel } from '../utils/capacity'
 import { isValidTwPhone } from '../utils/validation'
 import { loadGuestDraft, saveGuestDraft, clearGuestDraft, prepareGuestDraft, isUncertainDraft, freshenGuestDraft } from '../utils/guestDraft'
 import { findFirstAvailableDate, hasRoomFor, todayUnavailableReason } from '../utils/guestAvailability'
+import { lastBookableSlotFor } from '../utils/weeklyClosures'
 import { readAttribution } from '../utils/adAttribution'
 import { onlineLeadLabel } from '../utils/guestPolicy'
 import { trackEvent } from '../services/analytics'
@@ -118,7 +119,7 @@ export default function BookingPage() {
       return
     }
     autoJump.current = 'running'
-    const reason = todayUnavailableReason(serverSlots, { closeTime: settings.closeTime })
+    const reason = todayUnavailableReason(serverSlots, { closeTime: lastBookableSlotFor(settings, today) })
     setAutoJumping(true)
     findFirstAvailableDate({
       fromDate: today,
@@ -382,7 +383,7 @@ export default function BookingPage() {
               settings={settings}
               // 自動找日期間先轉圈，免得閃一下「沒有時段」；客人一動就只看他選的那天載入狀態。
               loading={slotsLoading || (autoJumping && !userTouched.current)}
-              todayCutoff={data.date === todayStr() && todayUnavailableReason(serverSlots, { closeTime: settings.closeTime }) === 'cutoff'}
+              todayCutoff={data.date === todayStr() && todayUnavailableReason(serverSlots, { closeTime: lastBookableSlotFor(settings, data.date) }) === 'cutoff'}
               nextOpenText={autoJumpNotice ? nextOpenText(autoJumpNotice) : ''}
               phone={storePhone}
               error={slotsError}
