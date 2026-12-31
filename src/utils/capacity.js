@@ -1,6 +1,6 @@
 import { seatingForSlot } from './timeSlots'
 import { isTableUsableOnDate } from './tableAvailability'
-import { effectiveClosedSeatings } from './weeklyClosures'
+import { effectiveClosedSeatings, isAfterWeekdayLastSlot } from './weeklyClosures'
 
 export { effectiveClosedSeatings }
 
@@ -80,6 +80,8 @@ export function groupHeldSeats(group, tableCapByNumber) {
 export function isSlotClosed(settings = {}, date, timeSlot) {
   const c = settings?.closures || {}
   if (Array.isArray(c.closedDates) && c.closedDates.includes(date)) return true
+  // 平日晚於最後訂位時間（settings.weekdayLastSlot，見 utils/weeklyClosures.js）
+  if (isAfterWeekdayLastSlot(settings, date, timeSlot)) return true
   if (Array.isArray(c.closedSlots?.[date]) && c.closedSlots[date].includes(timeSlot)) return true
   const seating = seatingForSlot(settings, timeSlot)
   // 場次關閉＝明細 closedSeatings ∪ 每週預設 weeklySeatings − 單日開放 openSeatings（見 utils/weeklyClosures.js）
