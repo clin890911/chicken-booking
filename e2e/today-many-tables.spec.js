@@ -18,7 +18,7 @@ const BOOKINGS = [
   bk('ONE', '王先生', '0912000001', { assignedTableId: '233' }),
   bk('MANY', '測試大組', '0912000002', { guests: 23, assignedTableId: MANY[0], extraTableIds: MANY.slice(1), notes: { child: true, text: '總共六組' } }),
   bk('SEATED', '入座大組', '0912000003', { guests: 30, timeSlot: '16:30', status: 'arrived', actualArrivalTime: SEATED_AT, assignedTableId: MANY_SEATED[0], extraTableIds: MANY_SEATED.slice(1) }),
-  ...Object.entries(FEW_SEATED).map(([id, t]) => bk(id, '陳小明明', '0912000004', { timeSlot: '16:00', status: 'arrived', actualArrivalTime: SEATED_AT, assignedTableId: t[0], extraTableIds: t.slice(1) })),
+  ...Object.entries(FEW_SEATED).map(([id, t]) => bk(id, '陳小明明', '0912000004', { timeSlot: '16:00', source: 'waitlist', status: 'arrived', actualArrivalTime: SEATED_AT, assignedTableId: t[0], extraTableIds: t.slice(1) })),
 ]
 const SEATED_BY = Object.fromEntries([['SEATED', MANY_SEATED], ...Object.entries(FEW_SEATED)].flatMap(([id, ts]) => ts.map(n => [n, id])))
 
@@ -51,7 +51,8 @@ const layout = (card) => card.evaluate(el => {
   const name = q('guest-name')
   const hit = (a) => !(a.r <= badge.left || a.l >= badge.right || a.b <= badge.top || a.t >= badge.bottom)
   return {
-    nameCut: name.scrollWidth > name.clientWidth,
+    // 差不到 1px 也會整個字變「…」，整數的 scrollWidth 看不出來 → 比小數寬度
+    nameCut: box(name).r - box(name).l > name.getBoundingClientRect().width + 0.05,
     timeHit: !!name.previousElementSibling && hit(box(name.previousElementSibling)),
     nameHit: hit(box(name)), phoneHit: hit(box(q('phone-full'))),
     badgeInside: badge.left >= c.left && badge.right <= c.right + 0.5,

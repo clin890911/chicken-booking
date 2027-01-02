@@ -212,13 +212,13 @@ function SeatedRow({ b, now, onOpenTable, onMoveTable, onEdit, perms }) {
   return (
     <div data-seated-id={b.id} className="p-2.5 rounded-lg border border-chicken-brown/15 bg-white">
       {/* 同訂位卡：桌號太多時客人資料換到下一行，不互相蓋住。
-          14rem＝四字姓名＋完整電話＋用餐分鐘；再擠就先縮人數，姓名最後才截 */}
+          14rem＝四字姓名＋完整電話＋用餐分鐘；人數只用剩下的空間（basis-0），姓名才不會被擠成「…」 */}
       <div className="flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0">
         <span data-testid="table-badge" className="shrink-0 max-w-full min-w-[44px] text-center rounded-md bg-chicken-brown/10 px-1.5 py-1 text-xs font-bold text-chicken-brown">{tables.join(' + ') || '—'}</span>
         <div className="flex-1 basis-[14rem] min-w-0 flex items-center gap-2">
           <span data-testid="guest-name" className="font-bold text-sm text-chicken-brown truncate">{b.name}</span>
           {formatPhone(b.phone) && <span data-testid="phone-full" className="text-xs font-bold tabular-nums whitespace-nowrap shrink-0 text-chicken-brown">{formatPhone(b.phone)}</span>}
-          <span className="text-xs text-chicken-brown/60 truncate shrink-[99]">{guestsLabel(b)}{SOURCE_ZH[b.source] ? ` · ${SOURCE_ZH[b.source]}` : ''}</span>
+          <span className="text-xs text-chicken-brown/60 truncate flex-1 basis-0 min-w-0">{guestsLabel(b)}{SOURCE_ZH[b.source] ? ` · ${SOURCE_ZH[b.source]}` : ''}</span>
           {since != null && <span className="ml-auto shrink-0 text-[11px] font-bold text-chicken-brown/60">用餐 {since} 分</span>}
         </div>
       </div>
