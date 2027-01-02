@@ -40,30 +40,33 @@ export function WalkinRow({ row, onAssign, onOpen, onFocusTable }) {
   const needIcons = [n.child && 'child', n.mobility && 'wheelchair'].filter(Boolean)
   return (
     <div className="flex items-center gap-2 min-h-[46px] pl-3.5 pr-2.5 border-t border-chicken-brown/[0.06]">
-      <button type="button" onClick={clickable ? () => onOpen(b) : undefined} disabled={!clickable}
-        title={clickable ? '點擊看訂位詳情' : undefined}
-        className={`tap flex-1 min-w-0 flex items-center gap-2 text-left py-1 ${clickable ? '' : 'cursor-default'}`}>
-        <Icon name="person" size={18} className="text-chicken-yellow" />
-        <span className="text-sm font-semibold text-chicken-brown truncate">{b.name || '（未填姓名）'}</span>
-        <span className="text-xs text-chicken-brown/60 tabular-nums shrink-0">{row.timeSlot || '未排'} · {row.guests} 位</span>
-        <Pill cls={st.cls}>{st.label}</Pill>
-        {needIcons.map(k => <Icon key={k} name={k} size={14} className="text-chicken-brown/50" />)}
-        {n.pet && <span className="text-[11px] text-chicken-brown/50">寵物</span>}
-        {n.text && <span className="text-[11px] text-chicken-brown/50 truncate max-w-[8em]" title={n.text}>{n.text}</span>}
-      </button>
-      {row.assignedTableId ? (
-        onFocusTable ? (
-          <button type="button" onClick={() => onFocusTable(b)} title={`在排位地圖上標示這桌（${tableLabel.split(' + ').join('、')}）`}
-            className="tap text-xs font-semibold text-chicken-brown/70 tabular-nums shrink-0 whitespace-nowrap h-8 px-2 rounded-lg hover:bg-chicken-brown/[0.05]">{tableLabel}</button>
+      {/* 併桌桌號一多放不下時換到下一行靠右，不能把姓名壓不見（2027-01-02 現場 6 桌） */}
+      <div className="flex-1 min-w-0 flex items-center justify-end flex-wrap gap-x-2">
+        <button type="button" onClick={clickable ? () => onOpen(b) : undefined} disabled={!clickable}
+          title={clickable ? '點擊看訂位詳情' : undefined}
+          className={`tap flex-1 basis-[13.5rem] min-w-0 flex items-center gap-2 text-left py-1 ${clickable ? '' : 'cursor-default'}`}>
+          <Icon name="person" size={18} className="text-chicken-yellow" />
+          <span className="text-sm font-semibold text-chicken-brown truncate">{b.name || '（未填姓名）'}</span>
+          <span className="text-xs text-chicken-brown/60 tabular-nums shrink-0">{row.timeSlot || '未排'} · {row.guests} 位</span>
+          <Pill cls={st.cls}>{st.label}</Pill>
+          {needIcons.map(k => <Icon key={k} name={k} size={14} className="text-chicken-brown/50" />)}
+          {n.pet && <span className="text-[11px] text-chicken-brown/50">寵物</span>}
+          {n.text && <span className="text-[11px] text-chicken-brown/50 truncate max-w-[8em]" title={n.text}>{n.text}</span>}
+        </button>
+        {row.assignedTableId ? (
+          onFocusTable ? (
+            <button type="button" onClick={() => onFocusTable(b)} title={`在排位地圖上標示這桌（${tableLabel.split(' + ').join('、')}）`}
+              className="tap text-xs font-semibold text-chicken-brown/70 tabular-nums shrink-0 max-w-full text-right min-h-[32px] px-2 rounded-lg hover:bg-chicken-brown/[0.05]">{tableLabel}</button>
+          ) : (
+            <span className="text-xs font-semibold text-chicken-brown/70 tabular-nums shrink-0 max-w-full text-right">{tableLabel}</span>
+          )
+        ) : onAssign ? (
+          <button type="button" onClick={() => onAssign(b)}
+            className="tap text-xs font-semibold h-8 px-3 rounded-lg bg-chicken-red text-white shrink-0">配桌</button>
         ) : (
-          <span className="text-xs font-semibold text-chicken-brown/70 tabular-nums shrink-0">{tableLabel}</span>
-        )
-      ) : onAssign ? (
-        <button type="button" onClick={() => onAssign(b)}
-          className="tap text-xs font-semibold h-8 px-3 rounded-lg bg-chicken-red text-white shrink-0">配桌</button>
-      ) : (
-        <Pill cls="bg-amber-100 text-amber-700">未配桌</Pill>
-      )}
+          <Pill cls="bg-amber-100 text-amber-700">未配桌</Pill>
+        )}
+      </div>
       {clickable && <Icon name="chevronRight" size={14} strokeWidth={2.2} className="text-chicken-brown/30" />}
     </div>
   )
