@@ -12,11 +12,15 @@ const bk = (id, name, phone, over = {}) => ({
 })
 const SEATED_AT = '2027-01-02T08:20:00.000Z'
 const MANY_SEATED = ['201', '202', '203', '205', '206', '207']
+// 桌號剛好擠得進同一行的情況（1～3 桌）最容易把姓名壓成「陳…」
+const FEW_SEATED = { S1: ['101'], S2: ['102', '103'], S3: ['105', '106', '107'] }
 const BOOKINGS = [
   bk('ONE', '王先生', '0912000001', { assignedTableId: '233' }),
   bk('MANY', '測試大組', '0912000002', { guests: 23, assignedTableId: MANY[0], extraTableIds: MANY.slice(1), notes: { child: true, text: '總共六組' } }),
   bk('SEATED', '入座大組', '0912000003', { guests: 30, timeSlot: '16:30', status: 'arrived', actualArrivalTime: SEATED_AT, assignedTableId: MANY_SEATED[0], extraTableIds: MANY_SEATED.slice(1) }),
+  ...Object.entries(FEW_SEATED).map(([id, t]) => bk(id, '陳小明明', '0912000004', { timeSlot: '16:00', status: 'arrived', actualArrivalTime: SEATED_AT, assignedTableId: t[0], extraTableIds: t.slice(1) })),
 ]
+const SEATED_BY = Object.fromEntries([['SEATED', MANY_SEATED], ...Object.entries(FEW_SEATED)].flatMap(([id, ts]) => ts.map(n => [n, id])))
 
 async function open(page) {
   await page.clock.install({ time: new Date(`${TODAY}T16:32:00+08:00`) })
@@ -28,7 +32,7 @@ async function open(page) {
   }, {
     bookings: BOOKINGS,
     tables: INITIAL_TABLES.map(t => ({ ...t, status: 'vacant', currentBookingId: null,
-      ...(MANY_SEATED.includes(String(t.number)) ? { status: 'dining', currentBookingId: 'SEATED', seatedAt: SEATED_AT } : {}) })),
+      ...(SEATED_BY[String(t.number)] ? { status: 'dining', currentBookingId: SEATED_BY[String(t.number)], seatedAt: SEATED_AT } : {}) })),
   })
   await page.goto('/login')
   await page.getByPlaceholder('your@email.com').fill('berrylin0911@gmail.com')
@@ -48,13 +52,14 @@ const layout = (card) => card.evaluate(el => {
   const hit = (a) => !(a.r <= badge.left || a.l >= badge.right || a.b <= badge.top || a.t >= badge.bottom)
   return {
     nameCut: name.scrollWidth > name.clientWidth,
+    timeHit: !!name.previousElementSibling && hit(box(name.previousElementSibling)),
     nameHit: hit(box(name)), phoneHit: hit(box(q('phone-full'))),
     badgeInside: badge.left >= c.left && badge.right <= c.right + 0.5,
     badgeCut: q('table-badge').scrollWidth > q('table-badge').clientWidth + 1,
     badgeBelowPhone: badge.top >= q('phone-full').getBoundingClientRect().bottom - 1,
   }
 })
-const OK = { nameCut: false, nameHit: false, phoneHit: false, badgeInside: true, badgeCut: false }
+const OK = { nameCut: false, timeHit: false, nameHit: false, phoneHit: false, badgeInside: true, badgeCut: false }
 
 for (const [label, viewport] of [['橫放', { width: 1194, height: 790 }], ['直放', { width: 820, height: 1048 }], ['手機', { width: 390, height: 780 }]]) {
   test.describe(`iPad／手機 ${label}`, () => {
@@ -74,6 +79,7 @@ for (const [label, viewport] of [['橫放', { width: 1194, height: 790 }], ['直
       await seated.scrollIntoViewIfNeeded()
       for (const n of MANY_SEATED) await expect(seated.getByTestId('table-badge')).toContainText(n)
       expect(await layout(seated)).toMatchObject(OK)
+      for (const id of Object.keys(FEW_SEATED)) expect(await layout(page.locator(`[data-seated-id="${id}"]`)), id).toMatchObject(OK)
       if (process.env.SHOT) await page.screenshot({ path: `${process.env.SHOT}/${viewport.width}-seated.png` })
     })
 
