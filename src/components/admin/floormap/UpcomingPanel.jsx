@@ -97,11 +97,13 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
                  ${flash ? 'ring-4 ring-chicken-yellow/60 !bg-chicken-yellow/10' : ''}`}
       onClick={() => onClickBooking?.(b)}
     >
-      <div className="flex items-center justify-between gap-2">
-        <div className="min-w-0 flex-1">
+      {/* 併桌桌號一多（2027-01-02 現場：一組 6 桌）會把左邊壓成 0 寬、蓋住時間姓名電話 →
+          左邊保底 11rem，徽章放不下就整塊換到下一行、桌號可再換行，一張都不截。單桌仍在右上角。 */}
+      <div className="flex items-center justify-between flex-wrap gap-x-2 gap-y-1.5">
+        <div className="min-w-0 flex-1 basis-[11rem]">
           <div className="flex items-baseline gap-1.5">
             <span className="text-base font-bold text-chicken-brown tabular-nums">{b.timeSlot}</span>
-            <span className="text-sm font-bold truncate min-w-0">{b.name}</span>
+            <span data-testid="guest-name" className="text-sm font-bold truncate min-w-0">{b.name}</span>
           </div>
           {/* 完整電話（取代過去的「…506」末碼）：店員要能照著撥；無電話不顯示。
               刻意是純文字、不是 tel: 連結——店裡的電話沒接到平板、按了沒用（2026-12-26 Barry：撥號鈕拿掉），
@@ -114,7 +116,7 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
         {/* 右上角＝桌號徽章（Barry 2026-10-17：「幾分後到」與左邊時段重複，客人到領位台時最要看的是坐哪桌）。
             顏色同卡片既有語意：已指派＝綠實線、已預配＝藍虛線、未配桌＝淡琥珀。過時未到的紅色提醒仍在最上面。
             徽章文字是「已指派 112」一整句（小字＋大號碼），讀屏與既有測試／搜尋口徑不變。 */}
-        <div className="flex-shrink-0 flex flex-col items-end gap-1">
+        <div className="flex-shrink-0 max-w-full flex flex-col items-end gap-1">
           {overdue && (
             <span className="text-[10px] font-bold text-white bg-chicken-red px-2 py-0.5 rounded-full whitespace-nowrap">
               {fmtOverdueMin(overdueMin)}
@@ -122,9 +124,9 @@ function BookingCard({ b, now, kind, reseat = false, quick = null, onQuickAssign
           )}
           {assigned ? (
             <span data-testid="table-badge" title={preassigned ? '已預配：只記在訂位上，桌子現在仍可帶別組' : '已指派：桌子已鎖給這組'}
-              className={`inline-flex items-baseline gap-1 rounded-lg px-2 py-0.5 border-2 whitespace-nowrap
+              className={`inline-flex items-baseline gap-1 max-w-full rounded-lg px-2 py-0.5 border-2
                 ${preassigned ? 'border-dashed border-blue-500 bg-blue-50 text-blue-800' : 'border-chicken-green bg-chicken-green/10 text-chicken-green'}`}>
-              <span className="text-[10px] font-bold">{preassigned ? '已預配' : '已指派'}</span>{' '}<span className="text-lg font-bold tabular-nums leading-tight">{tableLabel}</span>
+              <span className="text-[10px] font-bold whitespace-nowrap">{preassigned ? '已預配' : '已指派'}</span>{' '}<span className="text-lg font-bold tabular-nums leading-tight">{tableLabel}</span>
             </span>
           ) : (
             <span data-testid="unassigned-tag" className="inline-flex items-center rounded-lg px-2 py-1 border-2 border-amber-300 bg-amber-100 text-amber-800 text-xs font-bold whitespace-nowrap">未配桌</span>
@@ -208,13 +210,16 @@ function SeatedRow({ b, now, onOpenTable, onMoveTable, onEdit, perms }) {
   const canMove = !!onMoveTable && perms.booking && perms.table && tables.length > 0
   const canEdit = !!onEdit && perms.booking && perms.table
   return (
-    <div className="p-2.5 rounded-lg border border-chicken-brown/15 bg-white">
-      <div className="flex items-center gap-2 min-w-0">
-        <span className="shrink-0 min-w-[44px] text-center rounded-md bg-chicken-brown/10 px-1.5 py-1 text-xs font-bold text-chicken-brown">{tables.join('+') || '—'}</span>
-        <span className="font-bold text-sm text-chicken-brown truncate">{b.name}</span>
-        {formatPhone(b.phone) && <span data-testid="phone-full" className="text-xs font-bold tabular-nums whitespace-nowrap shrink-0 text-chicken-brown">{formatPhone(b.phone)}</span>}
-        <span className="text-xs text-chicken-brown/60 truncate">{guestsLabel(b)}{SOURCE_ZH[b.source] ? ` · ${SOURCE_ZH[b.source]}` : ''}</span>
-        {since != null && <span className="ml-auto shrink-0 text-[11px] font-bold text-chicken-brown/60">用餐 {since} 分</span>}
+    <div data-seated-id={b.id} className="p-2.5 rounded-lg border border-chicken-brown/15 bg-white">
+      {/* 同訂位卡：桌號太多時客人資料換到下一行，不互相蓋住 */}
+      <div className="flex items-center flex-wrap gap-x-2 gap-y-1 min-w-0">
+        <span data-testid="table-badge" className="shrink-0 max-w-full min-w-[44px] text-center rounded-md bg-chicken-brown/10 px-1.5 py-1 text-xs font-bold text-chicken-brown">{tables.join(' + ') || '—'}</span>
+        <div className="flex-1 basis-[11rem] min-w-0 flex items-center gap-2">
+          <span data-testid="guest-name" className="font-bold text-sm text-chicken-brown truncate">{b.name}</span>
+          {formatPhone(b.phone) && <span data-testid="phone-full" className="text-xs font-bold tabular-nums whitespace-nowrap shrink-0 text-chicken-brown">{formatPhone(b.phone)}</span>}
+          <span className="text-xs text-chicken-brown/60 truncate">{guestsLabel(b)}{SOURCE_ZH[b.source] ? ` · ${SOURCE_ZH[b.source]}` : ''}</span>
+          {since != null && <span className="ml-auto shrink-0 text-[11px] font-bold text-chicken-brown/60">用餐 {since} 分</span>}
+        </div>
       </div>
       <BookingNote booking={b} className="mt-1.5" />
       <div className="mt-1.5 flex items-center gap-2 flex-wrap">
